@@ -1,11 +1,44 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'controllers/app_controller.dart';
+import 'core/config/supabase_config.dart';
 import 'core/theme/app_theme.dart';
+import 'screens/main_shell_screen.dart';
 import 'screens/welcome_screen.dart';
 
-final AppController _sharedController = AppController.createMock();
+AppController? _sharedController;
+final GlobalKey<NavigatorState> _rootNavigatorKey = GlobalKey<NavigatorState>();
 
-void main() {
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+
+  var supabaseReady = false;
+  if (SupabaseConfig.isConfigured) {
+    try {
+      await Supabase.initialize(
+        url: SupabaseConfig.url,
+        publishableKey: SupabaseConfig.publishableKey,
+      );
+      supabaseReady = true;
+    } catch (error) {
+      debugPrint('Supabase init failed, falling back to mock mode: $error');
+    }
+  }
+
+  final controller = supabaseReady
+      ? AppController.createSupabase()
+      : AppController.createMock();
+
+  controller.onOAuthSignedIn = () {
+    _rootNavigatorKey.currentState?.pushAndRemoveUntil(
+      MaterialPageRoute<void>(
+        builder: (_) => MainShellScreen(controller: controller),
+      ),
+      (route) => false,
+    );
+  };
+
+  _sharedController = controller;
   runApp(const TrueScanApp());
 }
 
@@ -17,12 +50,18 @@ class TrueScanApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final activeController = controller ?? _sharedController;
+    final activeController =
+        controller ?? (_sharedController ??= AppController.createMock());
+    final startInShell = activeController.hasActiveSession;
+
     return MaterialApp(
+      navigatorKey: controller == null ? _rootNavigatorKey : null,
       title: 'TrueScan',
       debugShowCheckedModeBanner: false,
       theme: buildAppTheme(),
-      home: WelcomeScreen(controller: activeController),
+      home: startInShell
+          ? MainShellScreen(controller: activeController)
+          : WelcomeScreen(controller: activeController),
     );
   }
 }

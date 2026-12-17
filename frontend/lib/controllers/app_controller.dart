@@ -1,5 +1,6 @@
-import 'dart:async' show unawaited;
+import 'dart:async' show StreamSubscription, unawaited;
 import 'package:flutter/foundation.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show AuthChangeEvent, AuthState, Supabase;
 import '../models/product_item.dart';
 import '../models/scan_record.dart';
 import '../models/shop_summary.dart';
@@ -16,8 +17,12 @@ import '../services/mock/mock_inventory_service.dart';
 import '../services/mock/mock_profile_service.dart';
 import '../services/mock/mock_verification_service.dart';
 import '../services/network/api_client.dart';
+import '../services/supabase/supabase_auth_service.dart';
+import '../services/supabase/supabase_inventory_repository.dart';
+import '../services/supabase/supabase_profile_repository.dart';
+import '../services/supabase/supabase_verification_repository.dart';
 
-/// Central state controller for TrueScan's Round 1 UI skeleton.
+/// Central state controller for TrueScan.
 ///
 /// Uses [ChangeNotifier] for fast rebuilds and preserves state across Hot Reload.
 class AppController extends ChangeNotifier {
@@ -27,7 +32,11 @@ class AppController extends ChangeNotifier {
     required this._inventoryRepository,
     required this._profileRepository,
     required this._aiInsightService,
-  });
+  }) {
+    if (_authService is SupabaseAuthService) {
+      _authSub = _authService.onAuthStateChange.listen(_handleAuthStateChange);
+    }
+  }
 
   /// Convenience factory wiring all cache-first mock repositories.
   factory AppController.createMock() {
@@ -51,11 +60,59 @@ class AppController extends ChangeNotifier {
     );
   }
 
+  /// Factory wiring live Supabase auth & repositories with mock fallback.
+  factory AppController.createSupabase() {
+    final client = Supabase.instance.client;
+    final cache = MemoryCache();
+    final apiClient = ApiClient(cache: cache);
+
+    final mockProfile = MockProfileRepository(apiClient: apiClient);
+    final mockVerification = MockVerificationRepository(
+      apiClient: apiClient,
+      profileRepository: mockProfile,
+    );
+    final mockInventory = MockInventoryRepository(apiClient: apiClient);
+
+    final profileRepo = SupabaseProfileRepository(
+      apiClient: apiClient,
+      client: client,
+      fallback: mockProfile,
+    );
+    final authService = SupabaseAuthService(
+      client: client,
+      profileRepository: profileRepo,
+      apiClient: apiClient,
+    );
+    final verificationRepo = SupabaseVerificationRepository(
+      apiClient: apiClient,
+      client: client,
+      fallback: mockVerification,
+    );
+    final inventoryRepo = SupabaseInventoryRepository(
+      apiClient: apiClient,
+      client: client,
+      fallback: mockInventory,
+    );
+
+    final controller = AppController(
+      authService: authService,
+      verificationRepository: verificationRepo,
+      inventoryRepository: inventoryRepo,
+      profileRepository: profileRepo,
+      aiInsightService: const MockAiInsightService(),
+    );
+    if (authService.currentSession != null) {
+      controller.restoreInitialSession();
+    }
+    return controller;
+  }
+
   final AuthService _authService;
   final VerificationRepository _verificationRepository;
   final InventoryRepository _inventoryRepository;
   final ProfileRepository _profileRepository;
   final AiInsightService _aiInsightService;
+  StreamSubscription<AuthState>? _authSub;
 
   // Navigation & role state
   UserRole _selectedRole = UserRole.retailer;
@@ -97,6 +154,61 @@ class AppController extends ChangeNotifier {
   String? get authError => _authError;
   ScanRecord? get lastScanResult => _lastScanResult;
   String? get lastAiNote => _lastAiNote;
+
+  VoidCallback? onOAuthSignedIn;
+
+  bool get supportsGitHubAuth => _authService is SupabaseAuthService;
+
+  bool get hasActiveSession =>
+      _authService is SupabaseAuthService &&
+      _authService.currentSession != null;
+
+  /// Restores persisted session state before `runApp` without triggering
+  /// synchronous widget rebuilds during initial build.
+  void restoreInitialSession() {
+    _activeTabIndex = 0;
+    _activatedTabs.add(0);
+    unawaited(_loadHomeData(forceRefresh: true));
+  }
+
+  void _handleAuthStateChange(AuthState state) {
+    if (state.event == AuthChangeEvent.signedIn) {
+      if (!_isAuthBusy) {
+        prepareShellEntry(initialTab: 0);
+        unawaited(_loadHomeData(forceRefresh: true));
+        onOAuthSignedIn?.call();
+      }
+    } else if (state.event == AuthChangeEvent.tokenRefreshed) {
+      unawaited(_loadHomeData(forceRefresh: true));
+    } else if (state.event == AuthChangeEvent.signedOut) {
+      _authError = null;
+      notifyListeners();
+    }
+  }
+
+  /// Starts GitHub OAuth flow via Supabase when configured.
+  Future<bool> signInWithGitHub() async {
+    if (_authService is! SupabaseAuthService) return false;
+    _isAuthBusy = true;
+    _authError = null;
+    notifyListeners();
+
+    final res = await _authService.signInWithGitHub();
+    _isAuthBusy = false;
+    if (res case ApiFailure<void>(error: final e)) {
+      _authError = e.message;
+      notifyListeners();
+      return false;
+    }
+    notifyListeners();
+    return true;
+  }
+
+  @override
+  void dispose() {
+    _authSub?.cancel();
+    super.dispose();
+  }
 
   /// Updates the active role on Welcome or Profile and syncs profile state.
   Future<void> selectRole(UserRole role) async {

@@ -8,7 +8,13 @@ FMCG product authenticity verification and smart shop inventory management (Roun
 - **Repository:** https://github.com/Sheikh-Shifat/TrueScan
 
 > Open the live link in Chrome/Safari on your phone and choose **Add to Home Screen** to run it as a standalone app.
-> (If Pages is not yet enabled on the repository, open **Settings → Pages** in GitHub and select **GitHub Actions** or the **`gh-pages`** branch.)
+> The repository's name is `TrueScan`, so the Pages path is case-sensitive; use `/TrueScan/`, not `/truescan/`.
+
+### Automatic deployment
+
+The GitHub Actions workflow in `.github/workflows/deploy-web.yml` builds and tests the Flutter web app, then deploys it to GitHub Pages when changes are pushed to `main` (and can also be started manually).
+
+To enable deployment the first time, open the repository's **Settings → Pages** and set **Build and deployment → Source** to **GitHub Actions**. After that, pushes to `main` that change `frontend/` deploy automatically.
 
 ## Features Included (Round 1 Mock Prototype)
 

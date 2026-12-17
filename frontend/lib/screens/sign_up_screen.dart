@@ -309,6 +309,20 @@ class _SignUpScreenState extends State<SignUpScreen> {
                         )
                       : Text('Create ${_role.shortLabel} account'),
                 ),
+                if (widget.controller.supportsGitHubAuth) ...[
+                  const SizedBox(height: 10),
+                  OutlinedButton.icon(
+                    key: const Key('sign_up_github_btn'),
+                    onPressed: isBusy
+                        ? null
+                        : () => widget.controller.signInWithGitHub(),
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size.fromHeight(48),
+                    ),
+                    icon: const Icon(Icons.code_rounded, size: 19),
+                    label: const Text('Continue with GitHub'),
+                  ),
+                ],
               ],
             ),
           ),
