@@ -232,7 +232,7 @@ class AuthPageLayout extends StatelessWidget {
                   footer,
                   const SizedBox(height: 10),
                   const Text(
-                    'Round 1 prototype · Local mock auth (Supabase-ready)',
+                    'Live Supabase Auth & Postgres RBAC',
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       color: AppColors.textSecondary,

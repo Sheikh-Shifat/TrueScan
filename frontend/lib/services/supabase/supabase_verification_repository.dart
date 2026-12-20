@@ -1,25 +1,108 @@
+import 'package:flutter/foundation.dart' show VoidCallback;
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../models/scan_record.dart';
 import '../contracts/verification_service.dart';
-import '../mock/mock_verification_service.dart';
 import '../network/api_client.dart';
 
-/// Cache-first [VerificationRepository] backed by Supabase `scan_records`.
-///
-/// Falls back to [MockVerificationRepository] in guest demo mode or before
-/// the schema is provisioned.
+/// Live [VerificationRepository] backed directly by Supabase Postgres
+/// (`public.products` + `public.scan_records`) with Supabase Realtime sync.
 class SupabaseVerificationRepository implements VerificationRepository {
   SupabaseVerificationRepository({
     required this._apiClient,
     required this._client,
-    required this._fallback,
   });
 
   final ApiClient _apiClient;
   final SupabaseClient _client;
-  final MockVerificationRepository _fallback;
 
   static const String _prefix = 'supabase:scans:';
+
+  /// Subscribes to live Supabase Postgres changes on `public.products` so
+  /// newly added or updated real/fake records reflect immediately.
+  RealtimeChannel subscribeToProductUpdates(VoidCallback onChanged) {
+    final channel = _client.channel('public:products:realtime');
+    channel
+        .onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: 'products',
+          callback: (_) {
+            _apiClient.cache.invalidatePrefix(_prefix);
+            onChanged();
+          },
+        )
+        .subscribe();
+    return channel;
+  }
+
+  /// Evaluates a live row returned from Supabase `public.products` using
+  /// explicit if / else-if / else authenticity conditions:
+  /// - REAL: `is_authentic == true` and `status == 'real'`
+  /// - FAKE: `is_authentic == false` or `status == 'fake'`
+  /// - NOT REGISTERED: no matching row in Postgres
+  ScanRecord evaluateProductRow(
+    Map<String, dynamic>? row, {
+    required String code,
+    required ScanMode mode,
+  }) {
+    final normalizedCode = code.trim();
+    final id = 'scn-${DateTime.now().millisecondsSinceEpoch}';
+
+    if (row != null &&
+        row['is_authentic'] == true &&
+        ((row['status'] as String?)?.toLowerCase() ?? '') == 'real') {
+      return ScanRecord(
+        id: id,
+        productName: (row['product_name'] as String?) ?? 'Verified Product',
+        brand: (row['brand'] as String?) ?? 'Registered Manufacturer',
+        code: (row['product_code'] as String?) ?? normalizedCode,
+        batchCode: (row['batch_code'] as String?) ?? 'VERIFIED',
+        mfgDate: (row['mfg_date'] as String?) ?? '—',
+        expiryDate: (row['expiry_date'] as String?) ?? '—',
+        verdict: ScanVerdict.genuine,
+        timeLabel: 'Just now',
+        mode: mode,
+        anomalyNote:
+            (row['verification_note'] as String?) ??
+            'Authentic product verified in live Supabase Postgres database.',
+        distributorName: row['distributor_name'] as String?,
+      );
+    } else if (row != null &&
+        (row['is_authentic'] == false ||
+            ((row['status'] as String?)?.toLowerCase() ?? '') == 'fake')) {
+      return ScanRecord(
+        id: id,
+        productName: (row['product_name'] as String?) ?? 'Counterfeit Product',
+        brand: (row['brand'] as String?) ?? 'Flagged Counterfeit',
+        code: (row['product_code'] as String?) ?? normalizedCode,
+        batchCode: (row['batch_code'] as String?) ?? 'FAKE-ALERT',
+        mfgDate: (row['mfg_date'] as String?) ?? '—',
+        expiryDate: (row['expiry_date'] as String?) ?? '—',
+        verdict: ScanVerdict.suspicious,
+        timeLabel: 'Just now',
+        mode: mode,
+        anomalyNote:
+            (row['verification_note'] as String?) ??
+            'Counterfeit product detected in Supabase Postgres registry.',
+        distributorName: row['distributor_name'] as String?,
+      );
+    } else {
+      return ScanRecord(
+        id: id,
+        productName: 'Unregistered ${mode.label}',
+        brand: 'Not in TrueScan Database',
+        code: normalizedCode,
+        batchCode: 'NOT-FOUND',
+        mfgDate: '—',
+        expiryDate: '—',
+        verdict: ScanVerdict.notRegistered,
+        timeLabel: 'Just now',
+        mode: mode,
+        anomalyNote:
+            'Code "$normalizedCode" was not found in the live Supabase Postgres product registry.',
+      );
+    }
+  }
 
   @override
   Future<Result<List<ScanRecord>>> getRecentScans({
@@ -27,10 +110,10 @@ class SupabaseVerificationRepository implements VerificationRepository {
   }) async {
     final user = _client.auth.currentUser;
     if (user == null) {
-      return _fallback.getRecentScans(forceRefresh: forceRefresh);
+      return const ApiSuccess<List<ScanRecord>>(<ScanRecord>[]);
     }
 
-    final result = await _apiClient.getCachedOrFetch<List<ScanRecord>>(
+    return _apiClient.getCachedOrFetch<List<ScanRecord>>(
       cacheKey: '${_prefix}recent:${user.id}',
       forceRefresh: forceRefresh,
       fetcher: () async {
@@ -44,19 +127,9 @@ class SupabaseVerificationRepository implements VerificationRepository {
             .order('created_at', ascending: false)
             .range(0, 29);
 
-        if (rows.isEmpty) {
-          final fallbackRes = await _fallback.getRecentScans();
-          return fallbackRes.dataOrNull ?? const [];
-        }
-
         return rows.map(_mapScanRow).toList();
       },
     );
-
-    if (result case ApiFailure<List<ScanRecord>>(staleData: null)) {
-      return _fallback.getRecentScans(forceRefresh: forceRefresh);
-    }
-    return result;
   }
 
   @override
@@ -64,40 +137,83 @@ class SupabaseVerificationRepository implements VerificationRepository {
     required String code,
     required ScanMode mode,
   }) async {
-    final user = _client.auth.currentUser;
-    final mockResult = await _fallback.verifyCode(code: code, mode: mode);
-    if (user == null || mockResult is! ApiSuccess<ScanRecord>) {
-      return mockResult;
+    final normalized = code.trim();
+    if (normalized.isEmpty) {
+      return const ApiFailure<ScanRecord>(
+        ApiException(message: 'Enter or scan a product code to verify.'),
+      );
     }
 
-    final candidate = mockResult.data;
-    final persisted = await _apiClient.mutate<ScanRecord>(
-      invalidatePrefixes: const [_prefix],
-      action: () async {
-        final row = await _client
-            .from('scan_records')
-            .insert({
-              'user_id': user.id,
-              'product_name': candidate.productName,
-              'brand': candidate.brand,
-              'code': candidate.code,
-              'batch_code': candidate.batchCode,
-              'mfg_date': candidate.mfgDate,
-              'expiry_date': candidate.expiryDate,
-              'verdict': candidate.verdict.name,
-              'mode': candidate.mode.name,
-              'reported': candidate.reported,
-              'anomaly_note': candidate.anomalyNote,
-              'distributor_name': candidate.distributorName,
-            })
-            .select()
-            .single();
+    try {
+      final productRow = await _client
+          .from('products')
+          .select(
+            'product_code, product_name, brand, batch_code, mfg_date, '
+            'expiry_date, distributor_name, is_authentic, status, '
+            'verification_note',
+          )
+          .ilike('product_code', normalized)
+          .maybeSingle();
 
-        return _mapScanRow(row);
-      },
-    );
+      final evaluated = evaluateProductRow(
+        productRow,
+        code: normalized,
+        mode: mode,
+      );
 
-    return persisted is ApiSuccess<ScanRecord> ? persisted : mockResult;
+      final user = _client.auth.currentUser;
+      if (user == null) {
+        return ApiSuccess<ScanRecord>(evaluated);
+      }
+
+      // Persist authenticated user scans to Supabase `public.scan_records`.
+      final persisted = await _apiClient.mutate<ScanRecord>(
+        invalidatePrefixes: const [_prefix],
+        action: () async {
+          final row = await _client
+              .from('scan_records')
+              .insert({
+                'user_id': user.id,
+                'product_name': evaluated.productName,
+                'brand': evaluated.brand,
+                'code': evaluated.code,
+                'batch_code': evaluated.batchCode,
+                'mfg_date': evaluated.mfgDate,
+                'expiry_date': evaluated.expiryDate,
+                'verdict': evaluated.verdict.name,
+                'mode': evaluated.mode.name,
+                'reported': evaluated.reported,
+                'anomaly_note': evaluated.anomalyNote,
+                'distributor_name': evaluated.distributorName,
+              })
+              .select()
+              .single();
+
+          return _mapScanRow(row);
+        },
+      );
+
+      return persisted is ApiSuccess<ScanRecord>
+          ? persisted
+          : ApiSuccess<ScanRecord>(evaluated);
+    } on PostgrestException catch (e) {
+      final isMissingTable =
+          e.code == 'PGRST205' ||
+          e.code == '42P01' ||
+          e.message.toLowerCase().contains('products');
+      return ApiFailure<ScanRecord>(
+        ApiException(
+          message: isMissingTable
+              ? 'Supabase table "public.products" is not set up yet. Run database/supabase_schema.sql in Supabase SQL Editor.'
+              : 'Supabase verification error: ${e.message}',
+          statusCode: int.tryParse(e.code ?? ''),
+        ),
+      );
+    } catch (e) {
+      return ApiFailure<ScanRecord>(
+        ApiException(message: 'Unable to reach Supabase Postgres: $e'),
+      );
+    }
   }
 
   @override
@@ -107,10 +223,15 @@ class SupabaseVerificationRepository implements VerificationRepository {
   }) async {
     final user = _client.auth.currentUser;
     if (user == null) {
-      return _fallback.reportSuspiciousScan(scanId: scanId, notes: notes);
+      return const ApiFailure<ScanRecord>(
+        ApiException(
+          message: 'Sign in to submit counterfeit reports to Supabase.',
+          statusCode: 401,
+        ),
+      );
     }
 
-    final res = await _apiClient.mutate<ScanRecord>(
+    return _apiClient.mutate<ScanRecord>(
       invalidatePrefixes: const [_prefix],
       action: () async {
         final row = await _client
@@ -122,23 +243,18 @@ class SupabaseVerificationRepository implements VerificationRepository {
         return _mapScanRow(row);
       },
     );
-
-    if (res is ApiFailure<ScanRecord>) {
-      return _fallback.reportSuspiciousScan(scanId: scanId, notes: notes);
-    }
-    return res;
   }
 
   ScanRecord _mapScanRow(Map<String, dynamic> row) {
-    final verdictStr = (row['verdict'] as String?) ?? 'genuine';
+    final verdictStr = (row['verdict'] as String?) ?? 'notRegistered';
     final verdict = ScanVerdict.values.firstWhere(
       (v) => v.name == verdictStr,
-      orElse: () => ScanVerdict.genuine,
+      orElse: () => ScanVerdict.notRegistered,
     );
-    final modeStr = (row['mode'] as String?) ?? 'barcode';
+    final modeStr = (row['mode'] as String?) ?? 'qrCode';
     final mode = ScanMode.values.firstWhere(
       (m) => m.name == modeStr,
-      orElse: () => ScanMode.barcode,
+      orElse: () => ScanMode.qrCode,
     );
 
     return ScanRecord(

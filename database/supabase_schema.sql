@@ -206,3 +206,198 @@ create policy "Owners manage own stock history"
   on public.stock_history for all
   using (auth.uid() = owner_id)
   with check (auth.uid() = owner_id);
+
+-- 5. Authoritative Real vs Fake Product Verification Registry
+create table if not exists public.products (
+  id uuid primary key default gen_random_uuid(),
+  product_code text unique not null,
+  product_name text not null,
+  brand text not null,
+  batch_code text not null,
+  mfg_date text not null,
+  expiry_date text not null,
+  distributor_name text,
+  is_authentic boolean not null,
+  status text not null check (status in ('real', 'fake')),
+  verification_note text,
+  created_at timestamptz not null default now()
+);
+
+alter table public.products enable row level security;
+
+drop policy if exists "Anyone can verify products" on public.products;
+create policy "Anyone can verify products"
+  on public.products for select
+  using (true);
+
+drop policy if exists "Admins and retailers can manage products" on public.products;
+create policy "Admins and retailers can manage products"
+  on public.products for all
+  using (
+    exists (
+      select 1 from public.profiles p
+      where p.id = auth.uid() and p.role in ('admin', 'retailer')
+    )
+  )
+  with check (
+    exists (
+      select 1 from public.profiles p
+      where p.id = auth.uid() and p.role in ('admin', 'retailer')
+    )
+  );
+
+-- Seed 5 sample products (3 REAL + 2 FAKE) for live QR & Text verification
+insert into public.products (
+  product_code, product_name, brand, batch_code, mfg_date, expiry_date,
+  distributor_name, is_authentic, status, verification_note
+) values
+  (
+    'TS-REAL-1001',
+    'Shuddho Soybean Oil 5L',
+    'Shuddho Agro Ltd.',
+    'SH-2026-01',
+    '10 Jan 2026',
+    '10 Jan 2027',
+    'Dhaka North Authorized Depot',
+    true,
+    'real',
+    'Authentic manufacturer batch verified in TrueScan Postgres registry.'
+  ),
+  (
+    'TS-REAL-1002',
+    'Dudh Bari UHT Milk 1L',
+    'Dudh Bari Dairy Co.',
+    'DB-2026-02',
+    '05 Feb 2026',
+    '05 Aug 2026',
+    'Chattogram Cold Chain Hub',
+    true,
+    'real',
+    'Authentic dairy lot verified with active cold-chain seal.'
+  ),
+  (
+    'TS-REAL-1003',
+    'FreshLeaf Premium Tea 500g',
+    'Sylhet Tea Estates Ltd.',
+    'FL-2026-03',
+    '15 Mar 2026',
+    '15 Mar 2028',
+    'Sylhet Authorized Distributor',
+    true,
+    'real',
+    'Authentic estate-packed tea batch confirmed in manufacturer registry.'
+  ),
+  (
+    'TS-FAKE-2001',
+    'Komol Beauty Cream 50g',
+    'Komol Cosmetics (Flagged Counterfeit)',
+    'KM-9921-FAKE',
+    '02 Aug 2026',
+    '02 Aug 2028',
+    'Unverified Wholesale Lot',
+    false,
+    'fake',
+    'Counterfeit batch detected: duplicate QR serial reported across multiple districts.'
+  ),
+  (
+    'TS-FAKE-2002',
+    'PureDrop Honey 250g',
+    'Unverified Bottler',
+    'PD-0044-FAKE',
+    '12 Sep 2026',
+    '12 Sep 2027',
+    'Unregistered Supply Chain',
+    false,
+    'fake',
+    'Counterfeit alert: packaging seal failed authenticity checksum.'
+  )
+on conflict (product_code) do update set
+  product_name = excluded.product_name,
+  brand = excluded.brand,
+  batch_code = excluded.batch_code,
+  mfg_date = excluded.mfg_date,
+  expiry_date = excluded.expiry_date,
+  distributor_name = excluded.distributor_name,
+  is_authentic = excluded.is_authentic,
+  status = excluded.status,
+  verification_note = excluded.verification_note;
+
+-- 6. IF / ELSIF / ELSE SQL Function to verify a product code in real time
+create or replace function public.verify_product_code(p_code text)
+returns table (
+  result_status text,
+  product_code text,
+  product_name text,
+  brand text,
+  batch_code text,
+  mfg_date text,
+  expiry_date text,
+  distributor_name text,
+  verification_note text
+)
+language plpgsql
+security definer set search_path = public
+as $$
+declare
+  v_row public.products%rowtype;
+begin
+  select * into v_row
+  from public.products
+  where lower(public.products.product_code) = lower(trim(p_code))
+  limit 1;
+
+  if found and v_row.is_authentic = true and lower(v_row.status) = 'real' then
+    return query select
+      'REAL'::text,
+      v_row.product_code,
+      v_row.product_name,
+      v_row.brand,
+      v_row.batch_code,
+      v_row.mfg_date,
+      v_row.expiry_date,
+      v_row.distributor_name,
+      coalesce(v_row.verification_note, 'Authentic product verified in Supabase Postgres.');
+  elsif found and (v_row.is_authentic = false or lower(v_row.status) = 'fake') then
+    return query select
+      'FAKE'::text,
+      v_row.product_code,
+      v_row.product_name,
+      v_row.brand,
+      v_row.batch_code,
+      v_row.mfg_date,
+      v_row.expiry_date,
+      v_row.distributor_name,
+      coalesce(v_row.verification_note, 'Counterfeit product alert detected in database.');
+  else
+    return query select
+      'NOT_FOUND'::text,
+      trim(p_code),
+      'Unregistered Product'::text,
+      'Unknown Manufacturer'::text,
+      'UNLISTED'::text,
+      '—'::text,
+      '—'::text,
+      null::text,
+      'Code does not match any verified product in TrueScan Supabase registry.'::text;
+  end if;
+end;
+$$;
+
+grant execute on function public.verify_product_code(text) to anon, authenticated;
+
+-- 7. Enable Supabase Realtime for live product & scan updates
+do $$
+begin
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'products'
+  ) then
+    alter publication supabase_realtime add table public.products;
+  end if;
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'scan_records'
+  ) then
+    alter publication supabase_realtime add table public.scan_records;
+  end if;
+end $$;

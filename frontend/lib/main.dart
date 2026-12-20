@@ -12,22 +12,12 @@ final GlobalKey<NavigatorState> _rootNavigatorKey = GlobalKey<NavigatorState>();
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  var supabaseReady = false;
-  if (SupabaseConfig.isConfigured) {
-    try {
-      await Supabase.initialize(
-        url: SupabaseConfig.url,
-        publishableKey: SupabaseConfig.publishableKey,
-      );
-      supabaseReady = true;
-    } catch (error) {
-      debugPrint('Supabase init failed, falling back to mock mode: $error');
-    }
-  }
+  await Supabase.initialize(
+    url: SupabaseConfig.url,
+    publishableKey: SupabaseConfig.publishableKey,
+  );
 
-  final controller = supabaseReady
-      ? AppController.createSupabase()
-      : AppController.createMock();
+  final controller = AppController.createSupabase();
 
   controller.onOAuthSignedIn = () {
     _rootNavigatorKey.currentState?.pushAndRemoveUntil(
@@ -39,29 +29,29 @@ Future<void> main() async {
   };
 
   _sharedController = controller;
-  runApp(const TrueScanApp());
+  runApp(TrueScanApp(controller: controller));
 }
 
-/// Minimal stateless root widget for instant first-frame launch and fast Hot Reload.
+/// Root widget for TrueScan wired directly to live Supabase Postgres.
 class TrueScanApp extends StatelessWidget {
-  const TrueScanApp({super.key, this.controller});
+  const TrueScanApp({super.key, required this.controller});
 
-  final AppController? controller;
+  final AppController controller;
 
   @override
   Widget build(BuildContext context) {
-    final activeController =
-        controller ?? (_sharedController ??= AppController.createMock());
-    final startInShell = activeController.hasActiveSession;
+    final startInShell = controller.hasActiveSession;
 
     return MaterialApp(
-      navigatorKey: controller == null ? _rootNavigatorKey : null,
+      navigatorKey: identical(controller, _sharedController)
+          ? _rootNavigatorKey
+          : null,
       title: 'TrueScan',
       debugShowCheckedModeBanner: false,
       theme: buildAppTheme(),
       home: startInShell
-          ? MainShellScreen(controller: activeController)
-          : WelcomeScreen(controller: activeController),
+          ? MainShellScreen(controller: controller)
+          : WelcomeScreen(controller: controller),
     );
   }
 }

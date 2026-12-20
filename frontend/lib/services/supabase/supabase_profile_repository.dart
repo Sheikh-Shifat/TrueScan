@@ -3,47 +3,42 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../core/theme/app_colors.dart';
 import '../../models/user_profile.dart';
 import '../contracts/profile_service.dart';
-import '../mock/mock_profile_service.dart';
 import '../network/api_client.dart';
 
-/// Cache-first [ProfileRepository] backed by Supabase `public.profiles`.
-///
-/// Falls back to [MockProfileRepository] when running in guest demo mode
-/// or before the database schema is applied.
+/// Live [ProfileRepository] backed strictly by Supabase `public.profiles`
+/// (no local mock profile fallback).
 class SupabaseProfileRepository implements ProfileRepository {
   SupabaseProfileRepository({
     required this._apiClient,
     required this._client,
-    required this._fallback,
   });
 
   final ApiClient _apiClient;
   final SupabaseClient _client;
-  final MockProfileRepository _fallback;
 
   static const String _profileCacheKey = 'supabase:profile:active';
 
   static const List<SellerBadge> _defaultBadges = [
     SellerBadge(
-      id: 'bdg-fake-buster',
-      title: 'Fake Buster',
-      subtitle: '2 fakes confirmed',
+      id: 'bdg-verified',
+      title: 'Supabase Synced',
+      subtitle: 'Live Postgres account',
       icon: Icons.verified_user_outlined,
-      color: AppColors.red,
+      color: AppColors.teal,
     ),
     SellerBadge(
-      id: 'bdg-expiry-hero',
-      title: 'Expiry Hero',
-      subtitle: '0 expired last month',
-      icon: Icons.schedule_rounded,
-      color: AppColors.amberDark,
+      id: 'bdg-scanner',
+      title: 'Live Scanner',
+      subtitle: 'QR & Text verified',
+      icon: Icons.qr_code_scanner_rounded,
+      color: AppColors.primaryDark,
     ),
     SellerBadge(
       id: 'bdg-early-adopter',
-      title: 'Early Adopter',
-      subtitle: 'Joined 2026',
+      title: 'TrueScan 2026',
+      subtitle: 'Active member',
       icon: Icons.auto_awesome_outlined,
-      color: AppColors.primaryDark,
+      color: AppColors.amberDark,
     ),
   ];
 
@@ -51,23 +46,23 @@ class SupabaseProfileRepository implements ProfileRepository {
   Future<Result<UserProfile>> getProfile({bool forceRefresh = false}) async {
     final user = _client.auth.currentUser;
     if (user == null) {
-      return _fallback.getProfile(forceRefresh: forceRefresh);
+      return const ApiFailure<UserProfile>(
+        ApiException(
+          message: 'Not signed in.',
+          statusCode: 401,
+        ),
+      );
     }
 
-    final result = await _apiClient.getCachedOrFetch<UserProfile>(
+    return _apiClient.getCachedOrFetch<UserProfile>(
       cacheKey: '$_profileCacheKey:${user.id}',
       forceRefresh: forceRefresh,
       fetcher: () => fetchOrCreateProfileForUser(user),
     );
-
-    if (result case ApiFailure<UserProfile>(staleData: null)) {
-      return _fallback.getProfile(forceRefresh: forceRefresh);
-    }
-    return result;
   }
 
   /// Fetches the authoritative profile row for [user], falling back to auth
-  /// metadata if the `profiles` table is not provisioned yet.
+  /// metadata only if the `profiles` trigger row has not propagated yet.
   Future<UserProfile> fetchOrCreateProfileForUser(User user) async {
     try {
       final row = await _client
@@ -83,7 +78,7 @@ class SupabaseProfileRepository implements ProfileRepository {
         return mapRowToProfile(row);
       }
     } on PostgrestException {
-      // Fall back to user metadata when schema/RLS is not yet applied.
+      // Fall back to authenticated user metadata if profile row isn't readable yet.
     }
 
     final meta = user.userMetadata ?? const <String, dynamic>{};
@@ -188,8 +183,8 @@ class SupabaseProfileRepository implements ProfileRepository {
       phone: phone,
       email: email,
       address: location,
-      earnedBadgesCount: 3,
-      totalBadgesCount: 8,
+      earnedBadgesCount: _defaultBadges.length,
+      totalBadgesCount: _defaultBadges.length,
       badges: _defaultBadges,
     );
   }
@@ -198,7 +193,9 @@ class SupabaseProfileRepository implements ProfileRepository {
   Future<Result<UserProfile>> updateRole(UserRole role) async {
     final user = _client.auth.currentUser;
     if (user == null) {
-      return _fallback.updateRole(role);
+      return const ApiFailure<UserProfile>(
+        ApiException(message: 'Not signed in.', statusCode: 401),
+      );
     }
     _apiClient.cache.invalidatePrefix(_profileCacheKey);
     return getProfile(forceRefresh: true);

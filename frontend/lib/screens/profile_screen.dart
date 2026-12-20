@@ -25,7 +25,10 @@ class ProfileScreen extends StatelessWidget {
       children: [
         _ProfileGradientHeader(
           profile: resolved,
-          onSettingsTap: () => _showRoleSwitchSheet(context),
+          onSettingsTap: () => _showFeedback(
+            context,
+            'Role: ${resolved.role.label} (managed by Supabase RBAC)',
+          ),
         ),
         const SizedBox(height: 22),
         Row(
@@ -88,7 +91,10 @@ class ProfileScreen extends StatelessWidget {
                 label: 'Account',
                 bg: AppColors.surfaceSoftBlue,
                 fg: AppColors.primaryDark,
-                onTap: () => _showRoleSwitchSheet(context),
+                onTap: () => _showFeedback(
+                  context,
+                  'Role: ${resolved.role.label} (managed by Supabase RBAC)',
+                ),
               ),
               _SettingsTile(
                 icon: Icons.notifications_none_rounded,
@@ -139,51 +145,6 @@ class ProfileScreen extends StatelessWidget {
 
   void _showFeedback(BuildContext context, String message) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
-  }
-
-  void _showRoleSwitchSheet(BuildContext context) {
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: AppColors.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
-      ),
-      builder: (sheetCtx) => Padding(
-        padding: const EdgeInsets.fromLTRB(22, 20, 22, 28),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Switch workspace role',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
-            ),
-            const SizedBox(height: 10),
-            ...UserRole.values.map(
-              (role) => ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: Icon(role.icon, color: AppColors.primaryDark),
-                title: Text(
-                  role.label,
-                  style: const TextStyle(fontWeight: FontWeight.w700),
-                ),
-                subtitle: Text(role.subtitle),
-                trailing: controller.selectedRole == role
-                    ? const Icon(
-                        Icons.check_circle_rounded,
-                        color: AppColors.teal,
-                      )
-                    : null,
-                onTap: () async {
-                  await controller.selectRole(role);
-                  if (sheetCtx.mounted) Navigator.pop(sheetCtx);
-                },
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
   }
 }
 
@@ -592,21 +553,21 @@ class _SettingsTile extends StatelessWidget {
 }
 
 const UserProfile _fallbackProfile = UserProfile(
-  id: 'usr-rahim-01',
-  initials: 'RH',
-  greetingName: 'Rahim',
-  fullName: 'Rahim Hossain',
-  shopName: 'Rahim General Store',
-  locationLabel: 'Mirpur 10',
-  tierLabel: 'Trusted Seller · Level 3',
+  id: 'guest',
+  initials: 'TS',
+  greetingName: 'User',
+  fullName: 'TrueScan Account',
+  shopName: 'Not signed in',
+  locationLabel: '—',
+  tierLabel: 'Supabase Auth',
   role: UserRole.retailer,
-  scansCount: 312,
-  reportsCount: 6,
-  lossAvoidedLabel: 'Tk 18k',
-  phone: '+880 1712-345678',
-  email: 'rahim.store@gmail.com',
-  address: 'House 12, Road 5, Mirpur 10, Dhaka',
-  earnedBadgesCount: 3,
-  totalBadgesCount: 8,
+  scansCount: 0,
+  reportsCount: 0,
+  lossAvoidedLabel: 'Tk 0',
+  phone: '—',
+  email: 'Sign in to sync profile',
+  address: '—',
+  earnedBadgesCount: 0,
+  totalBadgesCount: 3,
   badges: [],
 );

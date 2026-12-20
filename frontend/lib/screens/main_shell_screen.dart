@@ -9,10 +9,11 @@ import 'profile_screen.dart';
 import 'shop_tools_screen.dart';
 import 'welcome_screen.dart';
 
-/// Responsive shell hosting the 4 main TrueScan destinations.
+/// Role-based responsive shell for TrueScan.
 ///
-/// Uses an [IndexedStack] with lazy tab activation so switching tabs never
-/// rebuilds already-mounted screens from scratch and preserves Hot Reload state.
+/// - **Customer (`UserRole.customer`)**: Focused verification-only shell with
+///   QR Code Scan and Text Code Verification (no shop dashboard or inventory).
+/// - **Retailer / Admin**: Full 4-tab workspace backed by live Supabase Postgres.
 class MainShellScreen extends StatelessWidget {
   const MainShellScreen({super.key, required this.controller});
 
@@ -25,6 +26,13 @@ class MainShellScreen extends StatelessWidget {
     return ListenableBuilder(
       listenable: controller,
       builder: (context, _) {
+        if (controller.selectedRole == UserRole.customer) {
+          return _CustomerVerificationShell(
+            controller: controller,
+            onExit: () => _returnToWelcome(context),
+          );
+        }
+
         final activeIndex = controller.activeTabIndex;
         final activated = controller.activatedTabs;
 
@@ -113,12 +121,111 @@ class MainShellScreen extends StatelessWidget {
     );
   }
 
-  void _returnToWelcome(BuildContext context) {
+  Future<void> _returnToWelcome(BuildContext context) async {
+    if (controller.hasActiveSession) {
+      await controller.signOut();
+    }
+    if (!context.mounted) return;
     Navigator.of(context).pushAndRemoveUntil(
       MaterialPageRoute<void>(
         builder: (_) => WelcomeScreen(controller: controller),
       ),
       (route) => false,
+    );
+  }
+}
+
+/// Dedicated Customer role shell: strictly QR Code Scan & Text Code Verification.
+class _CustomerVerificationShell extends StatelessWidget {
+  const _CustomerVerificationShell({
+    required this.controller,
+    required this.onExit,
+  });
+
+  final AppController controller;
+  final VoidCallback onExit;
+
+  @override
+  Widget build(BuildContext context) {
+    final profile = controller.profileState.valueOrNull;
+    final subtitle = profile != null
+        ? 'Signed in as ${profile.fullName}'
+        : 'QR Code Scan & Text Code Verification';
+
+    return Scaffold(
+      key: const Key('customer_verification_shell'),
+      backgroundColor: AppColors.background,
+      appBar: AppBar(
+        backgroundColor: AppColors.surface,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        titleSpacing: 16,
+        title: Row(
+          children: [
+            Container(
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(
+                gradient: AppColors.blueToTealGradient,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: const Icon(
+                Icons.verified_user_rounded,
+                color: Colors.white,
+                size: 18,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'TrueScan · Customer',
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: AppColors.textPrimary,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  Text(
+                    subtitle,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: AppColors.textSecondary,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 12),
+            child: TextButton.icon(
+              key: const Key('customer_exit_btn'),
+              onPressed: onExit,
+              icon: const Icon(Icons.logout_rounded, size: 17),
+              label: Text(controller.hasActiveSession ? 'Sign Out' : 'Exit'),
+            ),
+          ),
+        ],
+      ),
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 620),
+            child: AuthenticateScreen(
+              controller: controller,
+              customerOnly: true,
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -176,7 +283,7 @@ class _DesktopSideRail extends StatelessWidget {
                     ),
                     Text(
                       controller.profileState.valueOrNull?.shopName ??
-                          'Rahim General Store',
+                          'TrueScan Workspace',
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
                         color: AppColors.textSecondary,
@@ -269,7 +376,7 @@ class _DesktopSideRail extends StatelessWidget {
           OutlinedButton.icon(
             onPressed: onBackToWelcome,
             icon: const Icon(Icons.logout_rounded, size: 17),
-            label: const Text('Welcome Screen'),
+            label: const Text('Sign Out'),
           ),
         ],
       ),

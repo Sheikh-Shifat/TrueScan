@@ -48,32 +48,6 @@ class _SignUpScreenState extends State<SignUpScreen> {
     super.dispose();
   }
 
-  void _fillDemoRegistration() {
-    setState(() {
-      switch (_role) {
-        case UserRole.customer:
-          _nameController.text = 'Amina Rahman';
-          _emailController.text = 'amina.rahman@gmail.com';
-          _phoneController.text = '+880 1819-654321';
-          _passwordController.text = 'truescan123';
-        case UserRole.retailer:
-          _nameController.text = 'Rahim Hossain';
-          _emailController.text = 'rahim.store@gmail.com';
-          _phoneController.text = '+880 1712-345678';
-          _shopNameController.text = 'Rahim General Store';
-          _locationController.text = 'Mirpur 10, Dhaka';
-          _passwordController.text = 'truescan123';
-        case UserRole.admin:
-          _nameController.text = 'Tariq Mahmud';
-          _emailController.text = 'tariq.admin@truescan.org';
-          _phoneController.text = '+880 1911-009988';
-          _adminDeptController.text = 'TS-MOD-204';
-          _adminInviteController.text = 'ADMIN-2026';
-          _passwordController.text = 'truescan123';
-      }
-    });
-  }
-
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
 
@@ -280,17 +254,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
                     ),
                   ),
                 ],
-                const SizedBox(height: 12),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: TextButton.icon(
-                    key: const Key('sign_up_autofill_demo'),
-                    onPressed: _fillDemoRegistration,
-                    icon: const Icon(Icons.bolt_rounded, size: 17),
-                    label: Text('Auto-fill ${_role.shortLabel}'),
-                  ),
-                ),
-                const SizedBox(height: 6),
+                const SizedBox(height: 16),
                 FilledButton(
                   key: const Key('sign_up_submit'),
                   onPressed: isBusy ? null : _submit,

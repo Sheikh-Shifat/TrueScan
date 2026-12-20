@@ -38,25 +38,6 @@ class _SignInScreenState extends State<SignInScreen> {
     super.dispose();
   }
 
-  void _fillDemoCredentials() {
-    setState(() {
-      switch (_role) {
-        case UserRole.customer:
-          _identifierController.text = 'amina.rahman@gmail.com';
-          _passwordController.text = 'truescan123';
-          _adminCodeController.clear();
-        case UserRole.retailer:
-          _identifierController.text = 'rahim.store@gmail.com';
-          _passwordController.text = 'truescan123';
-          _adminCodeController.clear();
-        case UserRole.admin:
-          _identifierController.text = 'tariq.admin@truescan.org';
-          _passwordController.text = 'truescan123';
-          _adminCodeController.text = 'ADMIN-2026';
-      }
-    });
-  }
-
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
 
@@ -183,17 +164,7 @@ class _SignInScreenState extends State<SignInScreen> {
                     ),
                   ),
                 ],
-                const SizedBox(height: 12),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: TextButton.icon(
-                    key: const Key('sign_in_autofill_demo'),
-                    onPressed: _fillDemoCredentials,
-                    icon: const Icon(Icons.bolt_rounded, size: 17),
-                    label: Text('Fill Demo ${_role.shortLabel}'),
-                  ),
-                ),
-                const SizedBox(height: 6),
+                const SizedBox(height: 16),
                 FilledButton(
                   key: const Key('sign_in_submit'),
                   onPressed: isBusy ? null : _submit,

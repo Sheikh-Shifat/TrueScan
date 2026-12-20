@@ -6,15 +6,20 @@ import '../widgets/scan_viewfinder.dart';
 import '../widgets/skeleton_box.dart';
 import '../widgets/status_badge.dart';
 
-/// Authenticate / Scan screen matching the TrueScan Figma layout.
+/// Product verification screen connected directly to live Supabase Postgres.
+///
+/// In [customerOnly] mode, Customers strictly see **QR Code Scan** and
+/// **Text Code Verification** (zero mock/demo triggers).
 class AuthenticateScreen extends StatefulWidget {
   const AuthenticateScreen({
     super.key,
     required this.controller,
+    this.customerOnly = false,
     this.liveCameraBuilder,
   });
 
   final AppController controller;
+  final bool customerOnly;
   final LiveCameraBuilder? liveCameraBuilder;
 
   @override
@@ -29,6 +34,13 @@ class _AuthenticateScreenState extends State<AuthenticateScreen> {
   void initState() {
     super.initState();
     widget.controller.addListener(_handleControllerUpdate);
+    if (widget.customerOnly && widget.controller.scanMode == ScanMode.barcode) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          widget.controller.setScanMode(ScanMode.qrCode);
+        }
+      });
+    }
   }
 
   @override
@@ -48,18 +60,30 @@ class _AuthenticateScreenState extends State<AuthenticateScreen> {
   }
 
   void _handleControllerUpdate() {
-    // MainShellScreen uses an IndexedStack, so stop the camera automatically
-    // whenever the user navigates away from the Authenticate tab.
-    if (_isCameraActive && widget.controller.activeTabIndex != 1) {
+    // Stop camera automatically when switching away from the Scan tab in multi-tab shells.
+    if (!widget.customerOnly &&
+        _isCameraActive &&
+        widget.controller.activeTabIndex != 1) {
       setState(() => _isCameraActive = false);
     }
   }
 
-  Future<void> _runSampleScan(String code, ScanMode mode) async {
+  Future<void> _verifyTextCode() async {
+    final code = _manualCodeController.text.trim();
+    if (code.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Enter a product or QR code to verify.'),
+          ),
+        );
+      }
+      return;
+    }
     if (_isCameraActive) {
       setState(() => _isCameraActive = false);
     }
-    await widget.controller.verifyProductCode(code, mode: mode);
+    await widget.controller.verifyProductCode(code, mode: ScanMode.manual);
   }
 
   void _openCameraForMode(ScanMode mode) {
@@ -83,11 +107,7 @@ class _AuthenticateScreenState extends State<AuthenticateScreen> {
   Future<void> _handleOpenScanner() async {
     final mode = widget.controller.scanMode;
     if (mode == ScanMode.manual) {
-      final code = _manualCodeController.text.trim();
-      await _runSampleScan(
-        code.isEmpty ? '890123456001' : code,
-        ScanMode.manual,
-      );
+      await _verifyTextCode();
       return;
     }
     setState(() => _isCameraActive = true);
@@ -100,12 +120,13 @@ class _AuthenticateScreenState extends State<AuthenticateScreen> {
     if (mounted) {
       setState(() => _isCameraActive = false);
     }
-    widget.controller.setScanMode(detectedMode);
-    await widget.controller.verifyProductCode(code, mode: detectedMode);
+    final mode = widget.customerOnly ? ScanMode.qrCode : detectedMode;
+    widget.controller.setScanMode(mode);
+    await widget.controller.verifyProductCode(code, mode: mode);
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Scanned ${detectedMode.label}: $code'),
+          content: Text('Scanned ${mode.label}: $code'),
         ),
       );
     }
@@ -114,35 +135,72 @@ class _AuthenticateScreenState extends State<AuthenticateScreen> {
   @override
   Widget build(BuildContext context) {
     final controller = widget.controller;
-    if (controller.recentScansState.isLoading &&
+    if (!widget.customerOnly &&
+        controller.recentScansState.isLoading &&
         controller.recentScansState.valueOrNull == null) {
       return const SingleChildScrollView(child: ScanSkeletonView());
     }
 
     final result = controller.lastScanResult;
+    final scanError = controller.scanError;
+    final activeMode =
+        widget.customerOnly && controller.scanMode == ScanMode.barcode
+        ? ScanMode.qrCode
+        : controller.scanMode;
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 114),
+      padding: EdgeInsets.fromLTRB(20, 16, 20, widget.customerOnly ? 32 : 114),
       children: [
-        const Text(
-          'Authenticate',
-          style: TextStyle(
-            color: AppColors.textPrimary,
-            fontSize: 30,
-            fontWeight: FontWeight.w800,
-            letterSpacing: -0.7,
-          ),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(
+              child: Text(
+                widget.customerOnly ? 'Verify Product' : 'Authenticate',
+                style: const TextStyle(
+                  color: AppColors.textPrimary,
+                  fontSize: 30,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.7,
+                ),
+              ),
+            ),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: AppColors.mintSoft,
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  CircleAvatar(radius: 3.5, backgroundColor: AppColors.teal),
+                  SizedBox(width: 6),
+                  Text(
+                    'Supabase Live',
+                    style: TextStyle(
+                      color: AppColors.mintText,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
         const SizedBox(height: 6),
-        const Text(
-          'Asol or fake? Find out before it reaches your shelf.',
-          style: TextStyle(color: AppColors.textSecondary, fontSize: 15),
+        Text(
+          widget.customerOnly
+              ? 'Scan a QR code with your camera or enter a text code to verify real vs fake in real time.'
+              : 'Asol or fake? Verify against the live Supabase Postgres product registry.',
+          style: const TextStyle(color: AppColors.textSecondary, fontSize: 14.5),
         ),
         const SizedBox(height: 20),
         ScanViewfinder(
           isScanning: controller.isScanning,
           isCameraActive: _isCameraActive,
-          scanMode: controller.scanMode,
+          scanMode: activeMode,
           onOpenScanner: _handleOpenScanner,
           onCloseScanner: _closeCamera,
           onCodeDetected: _handleLiveCodeDetected,
@@ -152,22 +210,24 @@ class _AuthenticateScreenState extends State<AuthenticateScreen> {
         const SizedBox(height: 18),
         Row(
           children: [
-            Expanded(
-              child: _ModeTile(
-                key: const Key('scan_mode_barcode'),
-                icon: Icons.qr_code_scanner_rounded,
-                label: 'Barcode',
-                selected: controller.scanMode == ScanMode.barcode,
-                onTap: () => _openCameraForMode(ScanMode.barcode),
+            if (!widget.customerOnly) ...[
+              Expanded(
+                child: _ModeTile(
+                  key: const Key('scan_mode_barcode'),
+                  icon: Icons.qr_code_scanner_rounded,
+                  label: 'Barcode',
+                  selected: activeMode == ScanMode.barcode,
+                  onTap: () => _openCameraForMode(ScanMode.barcode),
+                ),
               ),
-            ),
-            const SizedBox(width: 10),
+              const SizedBox(width: 10),
+            ],
             Expanded(
               child: _ModeTile(
                 key: const Key('scan_mode_qr'),
                 icon: Icons.qr_code_2_rounded,
-                label: 'QR Code',
-                selected: controller.scanMode == ScanMode.qrCode,
+                label: widget.customerOnly ? 'QR Code Scan' : 'QR Code',
+                selected: activeMode == ScanMode.qrCode,
                 onTap: () => _openCameraForMode(ScanMode.qrCode),
               ),
             ),
@@ -176,14 +236,14 @@ class _AuthenticateScreenState extends State<AuthenticateScreen> {
               child: _ModeTile(
                 key: const Key('scan_mode_manual'),
                 icon: Icons.keyboard_alt_outlined,
-                label: 'Manual',
-                selected: controller.scanMode == ScanMode.manual,
+                label: 'Text Code',
+                selected: activeMode == ScanMode.manual,
                 onTap: _switchToManual,
               ),
             ),
           ],
         ),
-        if (controller.scanMode == ScanMode.manual) ...[
+        if (activeMode == ScanMode.manual) ...[
           const SizedBox(height: 16),
           Row(
             children: [
@@ -191,93 +251,69 @@ class _AuthenticateScreenState extends State<AuthenticateScreen> {
                 child: TextField(
                   key: const Key('manual_code_input'),
                   controller: _manualCodeController,
+                  textInputAction: TextInputAction.search,
                   decoration: const InputDecoration(
-                    hintText: 'Enter barcode / batch (e.g. 890123456002)',
+                    hintText: 'Enter product code (e.g. TS-REAL-1001)',
                     prefixIcon: Icon(Icons.tag_rounded),
                   ),
-                  onSubmitted: (value) {
-                    if (value.trim().isNotEmpty) {
-                      _runSampleScan(value.trim(), ScanMode.manual);
-                    }
-                  },
+                  onSubmitted: (_) => _verifyTextCode(),
                 ),
               ),
               const SizedBox(width: 10),
               FilledButton(
                 key: const Key('manual_verify_btn'),
-                onPressed: controller.isScanning
-                    ? null
-                    : () => _runSampleScan(
-                        _manualCodeController.text.trim().isEmpty
-                            ? '890123456001'
-                            : _manualCodeController.text.trim(),
-                        ScanMode.manual,
-                      ),
-                child: const Text('Check'),
+                onPressed: controller.isScanning ? null : _verifyTextCode,
+                child: const Text('Verify'),
               ),
             ],
           ),
         ],
-        const SizedBox(height: 18),
-        const Text(
-          'Interactive mock scan triggers',
-          style: TextStyle(
-            color: AppColors.textPrimary,
-            fontSize: 15,
-            fontWeight: FontWeight.w800,
+        if (scanError != null) ...[
+          const SizedBox(height: 16),
+          Container(
+            key: const Key('scan_error_banner'),
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: AppColors.redSoft,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: AppColors.redTint),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Icon(
+                  Icons.cloud_off_rounded,
+                  color: AppColors.red,
+                  size: 20,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    scanError,
+                    style: const TextStyle(
+                      color: AppColors.red,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
-        ),
-        const SizedBox(height: 10),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            ActionChip(
-              key: const Key('mock_scan_genuine'),
-              avatar: const Icon(
-                Icons.verified_outlined,
-                size: 17,
-                color: AppColors.mintText,
-              ),
-              label: const Text('Verified Oil'),
-              onPressed: () =>
-                  _runSampleScan('890123456001', controller.scanMode),
-            ),
-            ActionChip(
-              key: const Key('mock_scan_suspicious'),
-              avatar: const Icon(
-                Icons.warning_amber_rounded,
-                size: 17,
-                color: AppColors.amberDark,
-              ),
-              label: const Text('Suspicious Cream'),
-              onPressed: () =>
-                  _runSampleScan('890123456002', controller.scanMode),
-            ),
-            ActionChip(
-              key: const Key('mock_scan_unregistered'),
-              avatar: const Icon(
-                Icons.help_outline_rounded,
-                size: 17,
-                color: AppColors.primaryDark,
-              ),
-              label: const Text('Unregistered Pack'),
-              onPressed: () =>
-                  _runSampleScan('999000111222', controller.scanMode),
-            ),
-          ],
-        ),
+        ],
         if (result != null) ...[
           const SizedBox(height: 18),
           _VerificationResultCard(
             record: result,
             aiNote: controller.lastAiNote,
             onScanAnother: () => _openCameraForMode(
-              controller.scanMode == ScanMode.manual
+              widget.customerOnly
                   ? ScanMode.qrCode
-                  : controller.scanMode,
+                  : (activeMode == ScanMode.manual
+                        ? ScanMode.qrCode
+                        : activeMode),
             ),
-            onReport: result.reported
+            onReport: result.reported || !controller.hasActiveSession
                 ? null
                 : () async {
                     final ok = await controller.reportScan(result.id);
@@ -338,6 +374,7 @@ class _ModeTile extends StatelessWidget {
             const SizedBox(height: 8),
             Text(
               label,
+              textAlign: TextAlign.center,
               style: TextStyle(
                 color: selected ? AppColors.teal : AppColors.textPrimary,
                 fontWeight: FontWeight.w700,
@@ -368,17 +405,19 @@ class _VerificationResultCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final (badgeLabel, badgeBg, badgeFg) = switch (record.verdict) {
       ScanVerdict.genuine => (
-        'Verified Genuine',
+        'REAL · Verified Authentic',
         AppColors.mintSoft,
         AppColors.mintText,
       ),
       ScanVerdict.suspicious => (
-        record.reported ? 'Suspicious · Reported' : 'Suspicious Warning',
-        AppColors.amberTint,
-        AppColors.amberDark,
+        record.reported
+            ? 'FAKE · Reported Counterfeit'
+            : 'FAKE · Counterfeit Alert',
+        AppColors.redSoft,
+        AppColors.red,
       ),
       ScanVerdict.notRegistered => (
-        'Not Registered',
+        'NOT FOUND · Unregistered Code',
         AppColors.surfaceSoftBlue,
         AppColors.primaryDark,
       ),
@@ -437,7 +476,7 @@ class _VerificationResultCard extends StatelessWidget {
             ],
           ),
           const Divider(height: 24, color: AppColors.borderSoft),
-          _ResultRow(label: 'Mode', value: record.mode.label),
+          _ResultRow(label: 'Method', value: record.mode.label),
           _ResultRow(label: 'Code', value: record.code),
           _ResultRow(label: 'Batch', value: record.batchCode),
           _ResultRow(
@@ -452,11 +491,11 @@ class _VerificationResultCard extends StatelessWidget {
               width: double.infinity,
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: badgeBg.withValues(alpha: 0.55),
+                color: badgeBg.withValues(alpha: 0.65),
                 borderRadius: BorderRadius.circular(14),
               ),
               child: Text(
-                'AI Anomaly Check: $aiNote',
+                'Verification Note: $aiNote',
                 style: TextStyle(
                   color: badgeFg,
                   fontSize: 12.5,
@@ -472,7 +511,7 @@ class _VerificationResultCard extends StatelessWidget {
               key: const Key('scan_another_button'),
               onPressed: onScanAnother,
               icon: const Icon(Icons.qr_code_scanner_rounded, size: 18),
-              label: const Text('Scan another'),
+              label: const Text('Scan another QR code'),
             ),
           ),
           if (record.verdict != ScanVerdict.genuine && onReport != null) ...[
@@ -483,7 +522,7 @@ class _VerificationResultCard extends StatelessWidget {
                 onPressed: onReport,
                 style: FilledButton.styleFrom(backgroundColor: AppColors.red),
                 icon: const Icon(Icons.flag_outlined, size: 18),
-                label: const Text('Report Suspicious Product'),
+                label: const Text('Report Counterfeit Product'),
               ),
             ),
           ],

@@ -1,6 +1,7 @@
 import 'dart:async' show StreamSubscription, unawaited;
 import 'package:flutter/foundation.dart';
-import 'package:supabase_flutter/supabase_flutter.dart' show AuthChangeEvent, AuthState, Supabase;
+import 'package:supabase_flutter/supabase_flutter.dart'
+    show AuthChangeEvent, AuthState, RealtimeChannel, Supabase;
 import '../models/product_item.dart';
 import '../models/scan_record.dart';
 import '../models/shop_summary.dart';
@@ -11,20 +12,14 @@ import '../services/contracts/auth_service.dart';
 import '../services/contracts/inventory_service.dart';
 import '../services/contracts/profile_service.dart';
 import '../services/contracts/verification_service.dart';
-import '../services/mock/mock_ai_insight_service.dart';
-import '../services/mock/mock_auth_service.dart';
-import '../services/mock/mock_inventory_service.dart';
-import '../services/mock/mock_profile_service.dart';
-import '../services/mock/mock_verification_service.dart';
 import '../services/network/api_client.dart';
 import '../services/supabase/supabase_auth_service.dart';
 import '../services/supabase/supabase_inventory_repository.dart';
 import '../services/supabase/supabase_profile_repository.dart';
 import '../services/supabase/supabase_verification_repository.dart';
+import '../services/verification/product_anomaly_analyzer.dart';
 
-/// Central state controller for TrueScan.
-///
-/// Uses [ChangeNotifier] for fast rebuilds and preserves state across Hot Reload.
+/// Central state controller for TrueScan backed by live Supabase Postgres.
 class AppController extends ChangeNotifier {
   AppController({
     required this._authService,
@@ -36,47 +31,24 @@ class AppController extends ChangeNotifier {
     if (_authService is SupabaseAuthService) {
       _authSub = _authService.onAuthStateChange.listen(_handleAuthStateChange);
     }
+    if (_verificationRepository is SupabaseVerificationRepository) {
+      _productsChannel = _verificationRepository.subscribeToProductUpdates(() {
+        _realtimeUpdateCount++;
+        notifyListeners();
+      });
+    }
   }
 
-  /// Convenience factory wiring all cache-first mock repositories.
-  factory AppController.createMock() {
-    final cache = MemoryCache();
-    final apiClient = ApiClient(cache: cache);
-    final profileRepo = MockProfileRepository(apiClient: apiClient);
-    final authService = MockAuthService(profileRepository: profileRepo);
-    final verificationRepo = MockVerificationRepository(
-      apiClient: apiClient,
-      profileRepository: profileRepo,
-    );
-    final inventoryRepo = MockInventoryRepository(apiClient: apiClient);
-    const aiService = MockAiInsightService();
-
-    return AppController(
-      authService: authService,
-      verificationRepository: verificationRepo,
-      inventoryRepository: inventoryRepo,
-      profileRepository: profileRepo,
-      aiInsightService: aiService,
-    );
-  }
-
-  /// Factory wiring live Supabase auth & repositories with mock fallback.
+  /// Production factory wiring live Supabase Auth, Postgres repositories,
+  /// and Realtime product registry updates (no mock/demo DB fallback).
   factory AppController.createSupabase() {
     final client = Supabase.instance.client;
     final cache = MemoryCache();
     final apiClient = ApiClient(cache: cache);
 
-    final mockProfile = MockProfileRepository(apiClient: apiClient);
-    final mockVerification = MockVerificationRepository(
-      apiClient: apiClient,
-      profileRepository: mockProfile,
-    );
-    final mockInventory = MockInventoryRepository(apiClient: apiClient);
-
     final profileRepo = SupabaseProfileRepository(
       apiClient: apiClient,
       client: client,
-      fallback: mockProfile,
     );
     final authService = SupabaseAuthService(
       client: client,
@@ -86,12 +58,10 @@ class AppController extends ChangeNotifier {
     final verificationRepo = SupabaseVerificationRepository(
       apiClient: apiClient,
       client: client,
-      fallback: mockVerification,
     );
     final inventoryRepo = SupabaseInventoryRepository(
       apiClient: apiClient,
       client: client,
-      fallback: mockInventory,
     );
 
     final controller = AppController(
@@ -99,7 +69,7 @@ class AppController extends ChangeNotifier {
       verificationRepository: verificationRepo,
       inventoryRepository: inventoryRepo,
       profileRepository: profileRepo,
-      aiInsightService: const MockAiInsightService(),
+      aiInsightService: const ProductAnomalyAnalyzer(),
     );
     if (authService.currentSession != null) {
       controller.restoreInitialSession();
@@ -113,12 +83,13 @@ class AppController extends ChangeNotifier {
   final ProfileRepository _profileRepository;
   final AiInsightService _aiInsightService;
   StreamSubscription<AuthState>? _authSub;
+  RealtimeChannel? _productsChannel;
 
-  // Navigation & role state
-  UserRole _selectedRole = UserRole.retailer;
+  // Navigation & role state (Customer defaults to QR & Text verification)
+  UserRole _selectedRole = UserRole.customer;
   int _activeTabIndex = 0;
   final Set<int> _activatedTabs = <int>{};
-  bool _hasPrefetched = false;
+  int _realtimeUpdateCount = 0;
 
   // Progressive async states
   AsyncState<ShopSummary> _summaryState = const AsyncInitial<ShopSummary>();
@@ -131,16 +102,18 @@ class AppController extends ChangeNotifier {
   AsyncState<UserProfile> _profileState = const AsyncInitial<UserProfile>();
 
   // Scan screen state
-  ScanMode _scanMode = ScanMode.barcode;
+  ScanMode _scanMode = ScanMode.qrCode;
   bool _isScanning = false;
   bool _isAuthBusy = false;
   String? _authError;
+  String? _scanError;
   ScanRecord? _lastScanResult;
   String? _lastAiNote;
 
   UserRole get selectedRole => _selectedRole;
   int get activeTabIndex => _activeTabIndex;
   Set<int> get activatedTabs => Set<int>.unmodifiable(_activatedTabs);
+  int get realtimeUpdateCount => _realtimeUpdateCount;
 
   AsyncState<ShopSummary> get summaryState => _summaryState;
   AsyncState<List<AttentionAlert>> get alertsState => _alertsState;
@@ -152,6 +125,7 @@ class AppController extends ChangeNotifier {
   bool get isScanning => _isScanning;
   bool get isAuthBusy => _isAuthBusy;
   String? get authError => _authError;
+  String? get scanError => _scanError;
   ScanRecord? get lastScanResult => _lastScanResult;
   String? get lastAiNote => _lastAiNote;
 
@@ -163,30 +137,48 @@ class AppController extends ChangeNotifier {
       _authService is SupabaseAuthService &&
       _authService.currentSession != null;
 
-  /// Restores persisted session state before `runApp` without triggering
-  /// synchronous widget rebuilds during initial build.
+  /// Restores persisted session state before `runApp`.
   void restoreInitialSession() {
     _activeTabIndex = 0;
     _activatedTabs.add(0);
-    unawaited(_loadHomeData(forceRefresh: true));
+    unawaited(_syncAuthenticatedProfileAndData());
+  }
+
+  Future<void> _syncAuthenticatedProfileAndData() async {
+    await _loadProfileData(forceRefresh: true);
+    final profile = _profileState.valueOrNull;
+    if (profile != null) {
+      _selectedRole = profile.role;
+      if (profile.role == UserRole.customer) {
+        _scanMode = ScanMode.qrCode;
+        _activeTabIndex = 1;
+        _activatedTabs.add(1);
+      }
+      notifyListeners();
+    }
+    if (_selectedRole != UserRole.customer) {
+      await _loadHomeData(forceRefresh: true);
+    } else {
+      await _loadRecentScans(forceRefresh: true);
+    }
   }
 
   void _handleAuthStateChange(AuthState state) {
     if (state.event == AuthChangeEvent.signedIn) {
       if (!_isAuthBusy) {
-        prepareShellEntry(initialTab: 0);
-        unawaited(_loadHomeData(forceRefresh: true));
+        unawaited(_syncAuthenticatedProfileAndData());
         onOAuthSignedIn?.call();
       }
     } else if (state.event == AuthChangeEvent.tokenRefreshed) {
-      unawaited(_loadHomeData(forceRefresh: true));
+      unawaited(_syncAuthenticatedProfileAndData());
     } else if (state.event == AuthChangeEvent.signedOut) {
       _authError = null;
+      _profileState = const AsyncInitial<UserProfile>();
       notifyListeners();
     }
   }
 
-  /// Starts GitHub OAuth flow via Supabase when configured.
+  /// Starts GitHub OAuth flow via Supabase.
   Future<bool> signInWithGitHub() async {
     if (_authService is! SupabaseAuthService) return false;
     _isAuthBusy = true;
@@ -207,22 +199,23 @@ class AppController extends ChangeNotifier {
   @override
   void dispose() {
     _authSub?.cancel();
+    if (_productsChannel != null) {
+      unawaited(_productsChannel!.unsubscribe());
+    }
     super.dispose();
   }
 
-  /// Updates the active role on Welcome or Profile and syncs profile state.
+  /// Updates the selected role on the Welcome screen.
   Future<void> selectRole(UserRole role) async {
     _selectedRole = role;
     _authError = null;
-    notifyListeners();
-    final result = await _authService.switchActiveRole(role);
-    if (result case ApiSuccess<UserProfile>(data: final profile)) {
-      _profileState = AsyncData<UserProfile>(profile);
-      notifyListeners();
+    if (role == UserRole.customer) {
+      _scanMode = ScanMode.qrCode;
     }
+    notifyListeners();
   }
 
-  /// Signs in with mock credentials for Customer, Retailer, or Admin.
+  /// Signs in against Supabase Auth for Customer, Retailer, or Admin.
   Future<bool> signIn({
     required UserRole role,
     required String identifier,
@@ -245,7 +238,10 @@ class AppController extends ChangeNotifier {
     switch (res) {
       case ApiSuccess<UserProfile>(data: final profile):
         _profileState = AsyncData<UserProfile>(profile);
-        prepareShellEntry(initialTab: 0);
+        _selectedRole = profile.role;
+        prepareShellEntry(
+          initialTab: profile.role == UserRole.customer ? 1 : 0,
+        );
         return true;
       case ApiFailure<UserProfile>(error: final e):
         _authError = e.message;
@@ -254,7 +250,7 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  /// Registers a mock account for Customer, Shop Owner / Retailer, or Admin.
+  /// Registers a new Supabase account for Customer or Shop Owner / Retailer.
   Future<bool> signUp({
     required UserRole role,
     required String fullName,
@@ -287,7 +283,10 @@ class AppController extends ChangeNotifier {
     switch (res) {
       case ApiSuccess<UserProfile>(data: final profile):
         _profileState = AsyncData<UserProfile>(profile);
-        prepareShellEntry(initialTab: 0);
+        _selectedRole = profile.role;
+        prepareShellEntry(
+          initialTab: profile.role == UserRole.customer ? 1 : 0,
+        );
         return true;
       case ApiFailure<UserProfile>(error: final e):
         _authError = e.message;
@@ -304,24 +303,27 @@ class AppController extends ChangeNotifier {
     ensureTabLoaded(index);
   }
 
-  /// Prepares initial entry tab when navigating from WelcomeScreen.
+  /// Prepares initial entry tab when navigating into MainShellScreen.
   void prepareShellEntry({int initialTab = 0}) {
+    if (_selectedRole == UserRole.customer) {
+      _scanMode = ScanMode.qrCode;
+      _activeTabIndex = 1;
+      _activatedTabs.add(1);
+      notifyListeners();
+      unawaited(_loadRecentScans());
+      return;
+    }
     _activeTabIndex = initialTab;
     _activatedTabs.add(initialTab);
     notifyListeners();
     ensureTabLoaded(initialTab);
   }
 
-  /// Pre-warms dashboard & profile caches in the background after Welcome frame.
-  void prefetchDashboard() {
-    if (_hasPrefetched) return;
-    _hasPrefetched = true;
-    unawaited(_loadHomeData());
-    unawaited(_loadProfileData());
-  }
-
-  /// Lazily loads data for [tabIndex] on first visit, showing skeleton first.
-  Future<void> ensureTabLoaded(int tabIndex, {bool forceRefresh = false}) async {
+  /// Lazily loads live Supabase data for [tabIndex].
+  Future<void> ensureTabLoaded(
+    int tabIndex, {
+    bool forceRefresh = false,
+  }) async {
     switch (tabIndex) {
       case 0:
         await _loadHomeData(forceRefresh: forceRefresh);
@@ -432,7 +434,7 @@ class AppController extends ChangeNotifier {
     final res = await _profileRepository.getProfile(forceRefresh: forceRefresh);
     _profileState = switch (res) {
       ApiSuccess<UserProfile>(data: final d, fromCache: final c) =>
-        AsyncData<UserProfile>(d.copyWith(role: _selectedRole), fromCache: c),
+        AsyncData<UserProfile>(d, fromCache: c),
       ApiFailure<UserProfile>(error: final e, staleData: final s) =>
         AsyncError<UserProfile>(e.message, fallbackData: s),
     };
@@ -441,13 +443,15 @@ class AppController extends ChangeNotifier {
 
   void setScanMode(ScanMode mode) {
     _scanMode = mode;
+    _scanError = null;
     notifyListeners();
   }
 
-  /// Runs a mock product verification using the cache-first repository.
+  /// Runs real-time product verification against Supabase Postgres `public.products`.
   Future<ScanRecord?> verifyProductCode(String code, {ScanMode? mode}) async {
     final activeMode = mode ?? _scanMode;
     _isScanning = true;
+    _scanError = null;
     notifyListeners();
 
     final res = await _verificationRepository.verifyCode(
@@ -456,20 +460,27 @@ class AppController extends ChangeNotifier {
     );
 
     _isScanning = false;
-    if (res case ApiSuccess<ScanRecord>(data: final record)) {
-      _lastScanResult = record;
-      _lastAiNote = await _aiInsightService.analyzeScanAnomaly(record);
-      await _loadRecentScans(forceRefresh: true);
-      await _loadProfileData(forceRefresh: true);
-      notifyListeners();
-      return record;
+    switch (res) {
+      case ApiSuccess<ScanRecord>(data: final record):
+        _lastScanResult = record;
+        _lastAiNote = await _aiInsightService.analyzeScanAnomaly(record);
+        await _loadRecentScans(forceRefresh: true);
+        if (hasActiveSession) {
+          await _loadProfileData(forceRefresh: true);
+        }
+        notifyListeners();
+        return record;
+      case ApiFailure<ScanRecord>(error: final e):
+        _scanError = e.message;
+        notifyListeners();
+        return null;
     }
-
-    notifyListeners();
-    return null;
   }
 
-  Future<bool> reportScan(String scanId, {String notes = 'Reported by shop'}) async {
+  Future<bool> reportScan(
+    String scanId, {
+    String notes = 'Reported by user',
+  }) async {
     final res = await _verificationRepository.reportSuspiciousScan(
       scanId: scanId,
       notes: notes,
@@ -479,7 +490,9 @@ class AppController extends ChangeNotifier {
         _lastScanResult = updated;
       }
       await _loadRecentScans(forceRefresh: true);
-      await _loadProfileData(forceRefresh: true);
+      if (hasActiveSession) {
+        await _loadProfileData(forceRefresh: true);
+      }
       notifyListeners();
       return true;
     }
@@ -525,6 +538,10 @@ class AppController extends ChangeNotifier {
   Future<void> signOut() async {
     await _authService.signOut();
     _activeTabIndex = 0;
+    _lastScanResult = null;
+    _lastAiNote = null;
+    _scanError = null;
+    _profileState = const AsyncInitial<UserProfile>();
     notifyListeners();
   }
 }

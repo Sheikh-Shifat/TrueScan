@@ -1,4 +1,4 @@
-name: Deploy TrueScan Web Demo
+name: Deploy TrueScan Web & Android APK
 
 on:
   push:
@@ -6,27 +6,30 @@ on:
       - main
     paths:
       - 'frontend/**'
+      - 'database/**'
       - '.github/workflows/deploy-web.yml'
   workflow_dispatch:
 
 permissions:
-  contents: read
-  pages: write
-  id-token: write
+  contents: write
 
 concurrency:
-  group: pages
+  group: truescan-release
   cancel-in-progress: true
 
 jobs:
-  build_and_deploy:
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+  build_and_release:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Setup Java 17 for Android APK build
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
@@ -44,10 +47,7 @@ jobs:
           flutter analyze
           flutter test
 
-      - name: Configure GitHub Pages
-        uses: actions/configure-pages@v5
-
-      - name: Build web release for GitHub Pages
+      - name: Build standalone Web release for GitHub Pages
         working-directory: frontend
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL || vars.SUPABASE_URL }}
@@ -62,11 +62,51 @@ jobs:
           fi
           flutter build web --release --base-href "/TrueScan/" $DART_DEFINES
 
-      - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: frontend/build/web
+      - name: Build downloadable Android release APK
+        working-directory: frontend
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL || vars.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY || vars.SUPABASE_ANON_KEY }}
+        run: |
+          DART_DEFINES=""
+          if [ -n "$SUPABASE_URL" ]; then
+            DART_DEFINES="$DART_DEFINES --dart-define=SUPABASE_URL=$SUPABASE_URL"
+          fi
+          if [ -n "$SUPABASE_ANON_KEY" ]; then
+            DART_DEFINES="$DART_DEFINES --dart-define=SUPABASE_ANON_KEY=$SUPABASE_ANON_KEY"
+          fi
+          flutter build apk --release $DART_DEFINES
 
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
+      - name: Stage APK inside Web build & Release folder
+        run: |
+          mkdir -p frontend/build/web/downloads release-assets
+          cp frontend/build/app/outputs/flutter-apk/app-release.apk frontend/build/web/downloads/TrueScan-release.apk
+          cp frontend/build/app/outputs/flutter-apk/app-release.apk release-assets/TrueScan-release.apk
+          touch frontend/build/web/.nojekyll
+
+      - name: Upload APK build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TrueScan-release-apk
+          path: release-assets/TrueScan-release.apk
+
+      - name: Publish downloadable APK to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0
+          name: TrueScan v1.0.0 (Live Supabase + QR/Text Scanner)
+          body: |
+            ## TrueScan Standalone Web & Android APK
+            - **Live Standalone Web App**: https://sheikh-shifat.github.io/TrueScan/
+            - **Direct Android APK Download**: `TrueScan-release.apk` (attached below)
+            - **Customer Role**: Real-time QR Code Camera Scan & Text Code Verification against Supabase Postgres (`public.products`).
+          files: release-assets/TrueScan-release.apk
+          make_latest: true
+
+      - name: Deploy standalone Web app to GitHub Pages (gh-pages branch)
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./frontend/build/web
+          publish_branch: gh-pages
+          force_orphan: true

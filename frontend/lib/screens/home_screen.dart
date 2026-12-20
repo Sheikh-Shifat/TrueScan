@@ -4,6 +4,7 @@ import '../core/theme/app_colors.dart';
 import '../models/scan_record.dart';
 import '../models/shop_summary.dart';
 import '../models/user_profile.dart';
+import '../services/supabase/supabase_inventory_repository.dart';
 import '../widgets/skeleton_box.dart';
 import '../widgets/status_badge.dart';
 import '../widgets/trust_score_card.dart';
@@ -25,7 +26,7 @@ class HomeScreen extends StatelessWidget {
     final profile = controller.profileState.valueOrNull;
     final alerts = controller.alertsState.valueOrNull ?? const [];
     final recentScans = controller.recentScansState.valueOrNull ?? const [];
-    final resolvedSummary = summary ?? _fallbackSummary;
+    final resolvedSummary = summary ?? SupabaseInventoryRepository.emptySummary;
 
     return RefreshIndicator(
       onRefresh: () => controller.ensureTabLoaded(0, forceRefresh: true),
@@ -745,23 +746,3 @@ class _InfoLine extends StatelessWidget {
     );
   }
 }
-
-const ShopSummary _fallbackSummary = ShopSummary(
-  trustScorePercent: 95,
-  verifiedItemsCount: 1186,
-  totalItemsCount: 1248,
-  weeklyTrustDeltaPercent: 4,
-  scansThisWeek: 42,
-  genuineThisWeek: 39,
-  flaggedThisWeek: 3,
-  weeklyBars: [],
-  digitalStockUnits: 1248,
-  totalProductsCount: 42,
-  lowStockCount: 6,
-  expiryAlertsCount: 18,
-  expiringThisWeekCount: 6,
-  expiredCount: 2,
-  activeReportsCount: 2,
-  newReportUpdatesCount: 1,
-  stockSparkline: [0.2, 0.4, 0.6, 0.9],
-);
