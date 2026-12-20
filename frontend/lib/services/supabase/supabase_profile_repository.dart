@@ -90,27 +90,56 @@ class SupabaseProfileRepository implements ProfileRepository {
       (r) => r.name == requestedRole,
       orElse: () => UserRole.customer,
     );
+    final safeInsertRole = role == UserRole.admin ? UserRole.customer : role;
     final fullName =
         (meta['full_name'] as String?) ??
         (meta['user_name'] as String?) ??
         (user.email?.split('@').first ?? 'TrueScan User');
+    final phone =
+        (meta['phone_number'] as String?) ?? (meta['phone'] as String?) ?? '';
+    final shopName =
+        (meta['shop_name'] as String?) ??
+        (safeInsertRole == UserRole.retailer
+            ? 'My TrueScan Store'
+            : 'Personal Shopper Account');
+    final location =
+        (meta['shop_area'] as String?) ??
+        (meta['location'] as String?) ??
+        'Dhaka';
+
+    // Ensure a row exists in `public.profiles` if the DB trigger didn't run.
+    try {
+      final inserted = await _client
+          .from('profiles')
+          .upsert({
+            'id': user.id,
+            'email': user.email ?? '',
+            'full_name': fullName,
+            'phone': phone,
+            'role': safeInsertRole.name,
+            'shop_name': shopName,
+            'location': location,
+          }, onConflict: 'id')
+          .select(
+            'id, email, full_name, phone, role, shop_name, location, '
+            'scans_count, reports_count',
+          )
+          .maybeSingle();
+      if (inserted != null) {
+        return mapRowToProfile(inserted);
+      }
+    } catch (_) {
+      // Fall back to authenticated user metadata if RLS/schema blocks upsert.
+    }
 
     return buildProfile(
       id: user.id,
       email: user.email ?? '',
       fullName: fullName,
-      phone:
-          (meta['phone_number'] as String?) ?? (meta['phone'] as String?) ?? '',
+      phone: phone,
       role: role,
-      shopName:
-          (meta['shop_name'] as String?) ??
-          (role == UserRole.retailer
-              ? 'My TrueScan Store'
-              : 'Personal Shopper Account'),
-      location:
-          (meta['shop_area'] as String?) ??
-          (meta['location'] as String?) ??
-          'Dhaka',
+      shopName: shopName,
+      location: location,
       scansCount: 0,
       reportsCount: 0,
     );

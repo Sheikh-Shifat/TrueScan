@@ -106,6 +106,9 @@ class AppController extends ChangeNotifier {
   bool _isScanning = false;
   bool _isAuthBusy = false;
   String? _authError;
+  String? _authNotice;
+  bool _needsEmailConfirmation = false;
+  String? _pendingConfirmationEmail;
   String? _scanError;
   ScanRecord? _lastScanResult;
   String? _lastAiNote;
@@ -125,13 +128,24 @@ class AppController extends ChangeNotifier {
   bool get isScanning => _isScanning;
   bool get isAuthBusy => _isAuthBusy;
   String? get authError => _authError;
+  String? get authNotice => _authNotice;
+  bool get needsEmailConfirmation => _needsEmailConfirmation;
+  String? get pendingConfirmationEmail => _pendingConfirmationEmail;
   String? get scanError => _scanError;
   ScanRecord? get lastScanResult => _lastScanResult;
   String? get lastAiNote => _lastAiNote;
 
   VoidCallback? onOAuthSignedIn;
 
-  bool get supportsGitHubAuth => _authService is SupabaseAuthService;
+  /// Disabled until GitHub OAuth provider is enabled in Supabase Auth settings.
+  bool get supportsGitHubAuth => false;
+
+  void clearAuthFeedback() {
+    _authError = null;
+    _authNotice = null;
+    _needsEmailConfirmation = false;
+    notifyListeners();
+  }
 
   bool get hasActiveSession =>
       _authService is SupabaseAuthService &&
@@ -215,7 +229,81 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Signs in against Supabase Auth for Customer, Retailer, or Admin.
+  /// Resends the Supabase sign-up email confirmation link.
+  Future<bool> resendConfirmationEmail(String email) async {
+    final targetEmail = email.trim().isNotEmpty
+        ? email.trim()
+        : (_pendingConfirmationEmail ?? '');
+    if (targetEmail.isEmpty) {
+      _authError = 'Enter your email address first.';
+      notifyListeners();
+      return false;
+    }
+
+    _isAuthBusy = true;
+    _authError = null;
+    _authNotice = null;
+    notifyListeners();
+
+    if (_authService is SupabaseAuthService) {
+      final res = await _authService.resendConfirmationEmail(targetEmail);
+      _isAuthBusy = false;
+      switch (res) {
+        case ApiSuccess<void>():
+          _authNotice =
+              'Confirmation link resent to $targetEmail. Check your inbox and spam folder.';
+          notifyListeners();
+          return true;
+        case ApiFailure<void>(error: final e):
+          _authError = e.message;
+          notifyListeners();
+          return false;
+      }
+    }
+
+    _isAuthBusy = false;
+    _authNotice = 'Confirmation link resent to $targetEmail.';
+    notifyListeners();
+    return true;
+  }
+
+  /// Sends a Supabase password reset email.
+  Future<bool> sendPasswordResetEmail(String email) async {
+    final targetEmail = email.trim();
+    if (targetEmail.isEmpty || !targetEmail.contains('@')) {
+      _authError = 'Enter your email address above to reset your password.';
+      notifyListeners();
+      return false;
+    }
+
+    _isAuthBusy = true;
+    _authError = null;
+    _authNotice = null;
+    notifyListeners();
+
+    if (_authService is SupabaseAuthService) {
+      final res = await _authService.sendPasswordResetEmail(targetEmail);
+      _isAuthBusy = false;
+      switch (res) {
+        case ApiSuccess<void>():
+          _authNotice =
+              'Password reset email sent to $targetEmail. Check your inbox.';
+          notifyListeners();
+          return true;
+        case ApiFailure<void>(error: final e):
+          _authError = e.message;
+          notifyListeners();
+          return false;
+      }
+    }
+
+    _isAuthBusy = false;
+    _authNotice = 'Password reset email sent to $targetEmail.';
+    notifyListeners();
+    return true;
+  }
+
+  /// Signs in against Supabase Auth and loads the user's authoritative role.
   Future<bool> signIn({
     required UserRole role,
     required String identifier,
@@ -224,7 +312,8 @@ class AppController extends ChangeNotifier {
   }) async {
     _isAuthBusy = true;
     _authError = null;
-    _selectedRole = role;
+    _authNotice = null;
+    _needsEmailConfirmation = false;
     notifyListeners();
 
     final res = await _authService.signInWithRole(
@@ -245,6 +334,10 @@ class AppController extends ChangeNotifier {
         return true;
       case ApiFailure<UserProfile>(error: final e):
         _authError = e.message;
+        if (e.message.toLowerCase().contains('not confirmed')) {
+          _needsEmailConfirmation = true;
+          _pendingConfirmationEmail = identifier.trim();
+        }
         notifyListeners();
         return false;
     }
@@ -264,6 +357,8 @@ class AppController extends ChangeNotifier {
   }) async {
     _isAuthBusy = true;
     _authError = null;
+    _authNotice = null;
+    _needsEmailConfirmation = false;
     _selectedRole = role;
     notifyListeners();
 
@@ -289,7 +384,13 @@ class AppController extends ChangeNotifier {
         );
         return true;
       case ApiFailure<UserProfile>(error: final e):
-        _authError = e.message;
+        if (e.statusCode == 202) {
+          _authNotice = e.message;
+          _needsEmailConfirmation = true;
+          _pendingConfirmationEmail = email.trim();
+        } else {
+          _authError = e.message;
+        }
         notifyListeners();
         return false;
     }

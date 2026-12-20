@@ -128,23 +128,25 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                         ),
                         const SizedBox(height: 12),
                       ],
-                      FilledButton.icon(
-                        key: const Key('welcome_get_started'),
-                        onPressed: () => _openSignUp(selectedRole),
-                        style: FilledButton.styleFrom(
-                          backgroundColor: AppColors.primaryDark,
-                          minimumSize: const Size.fromHeight(54),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(16),
+                      if (selectedRole != UserRole.admin) ...[
+                        FilledButton.icon(
+                          key: const Key('welcome_get_started'),
+                          onPressed: () => _openSignUp(selectedRole),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: AppColors.primaryDark,
+                            minimumSize: const Size.fromHeight(54),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(16),
+                            ),
                           ),
+                          icon: const Icon(
+                            Icons.person_add_alt_1_rounded,
+                            size: 20,
+                          ),
+                          label: Text('Sign Up as ${selectedRole.shortLabel}'),
                         ),
-                        icon: const Icon(
-                          Icons.person_add_alt_1_rounded,
-                          size: 20,
-                        ),
-                        label: Text('Sign Up as ${selectedRole.shortLabel}'),
-                      ),
-                      const SizedBox(height: 12),
+                        const SizedBox(height: 12),
+                      ],
                       OutlinedButton.icon(
                         key: const Key('welcome_sign_in'),
                         onPressed: () => _openSignIn(selectedRole),

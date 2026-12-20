@@ -6,7 +6,7 @@ import '../widgets/auth_role_switcher.dart';
 import 'main_shell_screen.dart';
 import 'sign_in_screen.dart';
 
-/// Role-aware Sign Up screen for Customer, Shop Owner / Retailer, and Admin.
+/// Supabase-backed Sign Up screen for Customer and Shop Owner / Retailer.
 class SignUpScreen extends StatefulWidget {
   const SignUpScreen({
     super.key,
@@ -29,11 +29,21 @@ class _SignUpScreenState extends State<SignUpScreen> {
   final _passwordController = TextEditingController();
   final _shopNameController = TextEditingController();
   final _locationController = TextEditingController();
-  final _adminDeptController = TextEditingController();
-  final _adminInviteController = TextEditingController();
 
-  late UserRole _role = widget.initialRole ?? widget.controller.selectedRole;
+  late UserRole _role;
   bool _obscurePassword = true;
+
+  @override
+  void initState() {
+    super.initState();
+    final requested = widget.initialRole ?? widget.controller.selectedRole;
+    _role = requested == UserRole.admin ? UserRole.customer : requested;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        widget.controller.clearAuthFeedback();
+      }
+    });
+  }
 
   @override
   void dispose() {
@@ -43,8 +53,6 @@ class _SignUpScreenState extends State<SignUpScreen> {
     _passwordController.dispose();
     _shopNameController.dispose();
     _locationController.dispose();
-    _adminDeptController.dispose();
-    _adminInviteController.dispose();
     super.dispose();
   }
 
@@ -59,8 +67,6 @@ class _SignUpScreenState extends State<SignUpScreen> {
       password: _passwordController.text,
       shopName: _shopNameController.text,
       location: _locationController.text,
-      adminDepartmentId: _adminDeptController.text,
-      adminInviteCode: _adminInviteController.text,
     );
 
     if (!mounted || !ok) return;
@@ -72,22 +78,35 @@ class _SignUpScreenState extends State<SignUpScreen> {
     );
   }
 
+  void _openSignIn({String? prefillEmail}) {
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute<void>(
+        builder: (_) => SignInScreen(
+          controller: widget.controller,
+          initialRole: _role,
+          initialEmail: prefillEmail,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final accent = roleAccentColor(_role);
     final subtitle = switch (_role) {
       UserRole.customer =>
-        'Create a shopper account to verify products before buying.',
+        'Create a Customer account for QR Code Scan & Text Code verification.',
       UserRole.retailer =>
-        'Register your shop for digital stock, expiry alerts & trust score.',
+        'Register your shop for live Supabase stock, expiry alerts & trust score.',
       UserRole.admin =>
-        'Create a moderation account using an authorized invite code.',
+        'Admin accounts are assigned directly in Supabase Postgres.',
     };
 
     return ListenableBuilder(
       listenable: widget.controller,
       builder: (context, _) {
         final errorMessage = widget.controller.authError;
+        final noticeMessage = widget.controller.authNotice;
         final isBusy = widget.controller.isAuthBusy;
 
         return AuthPageLayout(
@@ -96,6 +115,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
           subtitle: subtitle,
           roleSelector: AuthRoleSwitcher(
             selectedRole: _role,
+            roles: const [UserRole.customer, UserRole.retailer],
             onChanged: (role) => setState(() => _role = role),
           ),
           form: Form(
@@ -176,40 +196,6 @@ class _SignUpScreenState extends State<SignUpScreen> {
                     },
                   ),
                 ],
-                if (_role == UserRole.admin) ...[
-                  const SizedBox(height: 14),
-                  TextFormField(
-                    key: const Key('sign_up_admin_dept'),
-                    controller: _adminDeptController,
-                    decoration: const InputDecoration(
-                      labelText: 'Department / Moderator ID',
-                      hintText: 'e.g. TS-MOD-204',
-                      prefixIcon: Icon(Icons.badge_outlined),
-                    ),
-                    validator: (value) {
-                      if (_role != UserRole.admin) return null;
-                      return value == null || value.trim().isEmpty
-                          ? 'Enter department or moderator ID'
-                          : null;
-                    },
-                  ),
-                  const SizedBox(height: 14),
-                  TextFormField(
-                    key: const Key('sign_up_admin_invite'),
-                    controller: _adminInviteController,
-                    decoration: const InputDecoration(
-                      labelText: 'Admin invite code',
-                      hintText: 'e.g. ADMIN-2026',
-                      prefixIcon: Icon(Icons.vpn_key_outlined),
-                    ),
-                    validator: (value) {
-                      if (_role != UserRole.admin) return null;
-                      return value == null || value.trim().length < 4
-                          ? 'Enter admin invite code (min 4 characters)'
-                          : null;
-                    },
-                  ),
-                ],
                 const SizedBox(height: 14),
                 TextFormField(
                   key: const Key('sign_up_password'),
@@ -235,9 +221,76 @@ class _SignUpScreenState extends State<SignUpScreen> {
                   validator: validateAuthPassword,
                   onFieldSubmitted: (_) => _submit(),
                 ),
+                if (noticeMessage != null) ...[
+                  const SizedBox(height: 14),
+                  Container(
+                    key: const Key('sign_up_notice_banner'),
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: AppColors.mintSoft,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: AppColors.teal.withValues(alpha: 0.45),
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Icon(
+                              Icons.mark_email_read_outlined,
+                              color: AppColors.mintText,
+                              size: 20,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                noticeMessage,
+                                style: const TextStyle(
+                                  color: AppColors.mintText,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            FilledButton.tonalIcon(
+                              key: const Key('sign_up_go_sign_in_btn'),
+                              onPressed: () => _openSignIn(
+                                prefillEmail: _emailController.text.trim(),
+                              ),
+                              icon: const Icon(Icons.login_rounded, size: 17),
+                              label: const Text('Go to Sign In'),
+                            ),
+                            TextButton.icon(
+                              key: const Key('sign_up_resend_btn'),
+                              onPressed: isBusy
+                                  ? null
+                                  : () => widget.controller
+                                        .resendConfirmationEmail(
+                                          _emailController.text.trim(),
+                                        ),
+                              icon: const Icon(Icons.refresh_rounded, size: 17),
+                              label: const Text('Resend confirmation email'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
                 if (errorMessage != null) ...[
                   const SizedBox(height: 12),
                   Container(
+                    key: const Key('sign_up_error_banner'),
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
                       color: AppColors.redSoft,
@@ -271,22 +324,8 @@ class _SignUpScreenState extends State<SignUpScreen> {
                             color: Colors.white,
                           ),
                         )
-                      : Text('Create ${_role.shortLabel} account'),
+                      : Text('Create ${_role.shortLabel} Account'),
                 ),
-                if (widget.controller.supportsGitHubAuth) ...[
-                  const SizedBox(height: 10),
-                  OutlinedButton.icon(
-                    key: const Key('sign_up_github_btn'),
-                    onPressed: isBusy
-                        ? null
-                        : () => widget.controller.signInWithGitHub(),
-                    style: OutlinedButton.styleFrom(
-                      minimumSize: const Size.fromHeight(48),
-                    ),
-                    icon: const Icon(Icons.code_rounded, size: 19),
-                    label: const Text('Continue with GitHub'),
-                  ),
-                ],
               ],
             ),
           ),
@@ -300,16 +339,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
               ),
               TextButton(
                 key: const Key('sign_up_to_sign_in'),
-                onPressed: () {
-                  Navigator.of(context).pushReplacement(
-                    MaterialPageRoute<void>(
-                      builder: (_) => SignInScreen(
-                        controller: widget.controller,
-                        initialRole: _role,
-                      ),
-                    ),
-                  );
-                },
+                onPressed: () => _openSignIn(),
                 child: const Text('Sign in'),
               ),
             ],

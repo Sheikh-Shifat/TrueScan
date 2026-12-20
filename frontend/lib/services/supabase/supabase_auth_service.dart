@@ -7,8 +7,9 @@ import '../contracts/auth_service.dart';
 import '../network/api_client.dart';
 import 'supabase_profile_repository.dart';
 
-/// Supabase-backed authentication service supporting email/password,
-/// GitHub OAuth, and authoritative role checks via `public.profiles`.
+/// Supabase-backed authentication service supporting email/password sign-up,
+/// sign-in, confirmation email resend, password reset, and authoritative
+/// role loading via `public.profiles`.
 class SupabaseAuthService implements AuthService {
   SupabaseAuthService({
     required this._client,
@@ -24,22 +25,57 @@ class SupabaseAuthService implements AuthService {
 
   Session? get currentSession => _client.auth.currentSession;
 
-  /// Triggers GitHub OAuth flow via Supabase Auth.
+  String get _webRedirectUrl => Uri.base.origin.startsWith('http')
+      ? '${Uri.base.origin}${Uri.base.path}'
+      : SupabaseConfig.webOAuthRedirectUrl;
+
+  /// Triggers GitHub OAuth flow via Supabase Auth (when enabled in Supabase).
   Future<Result<void>> signInWithGitHub() async {
     try {
-      final webRedirect = Uri.base.origin.startsWith('http')
-          ? '${Uri.base.origin}${Uri.base.path}'
-          : SupabaseConfig.webOAuthRedirectUrl;
-
       await _client.auth.signInWithOAuth(
         OAuthProvider.github,
         redirectTo: kIsWeb
-            ? webRedirect
+            ? _webRedirectUrl
             : SupabaseConfig.mobileOAuthRedirectUrl,
       );
       return const ApiSuccess<void>(null);
     } on AuthException catch (e) {
       return ApiFailure<void>(ApiException(message: e.message, statusCode: 401));
+    } catch (e) {
+      return ApiFailure<void>(ApiException(message: e.toString()));
+    }
+  }
+
+  /// Resends a Supabase email verification link for a newly created account.
+  Future<Result<void>> resendConfirmationEmail(String email) async {
+    try {
+      await _client.auth.resend(
+        type: OtpType.signup,
+        email: email.trim(),
+        emailRedirectTo: kIsWeb ? _webRedirectUrl : null,
+      );
+      return const ApiSuccess<void>(null);
+    } on AuthException catch (e) {
+      return ApiFailure<void>(
+        ApiException(message: _friendlyAuthMessage(e.message), statusCode: 400),
+      );
+    } catch (e) {
+      return ApiFailure<void>(ApiException(message: e.toString()));
+    }
+  }
+
+  /// Sends a Supabase password reset email.
+  Future<Result<void>> sendPasswordResetEmail(String email) async {
+    try {
+      await _client.auth.resetPasswordForEmail(
+        email.trim(),
+        redirectTo: kIsWeb ? _webRedirectUrl : null,
+      );
+      return const ApiSuccess<void>(null);
+    } on AuthException catch (e) {
+      return ApiFailure<void>(
+        ApiException(message: _friendlyAuthMessage(e.message), statusCode: 400),
+      );
     } catch (e) {
       return ApiFailure<void>(ApiException(message: e.toString()));
     }
@@ -61,8 +97,8 @@ class SupabaseAuthService implements AuthService {
       return const ApiFailure<UserProfile>(
         ApiException(
           message:
-              'Admin accounts are provisioned by a workspace administrator '
-              'in Supabase.',
+              'Admin accounts are assigned by a workspace administrator '
+              'in Supabase Postgres.',
           statusCode: 403,
         ),
       );
@@ -72,7 +108,7 @@ class SupabaseAuthService implements AuthService {
       final response = await _client.auth.signUp(
         email: email.trim(),
         password: password,
-        emailRedirectTo: kIsWeb ? SupabaseConfig.webOAuthRedirectUrl : null,
+        emailRedirectTo: kIsWeb ? _webRedirectUrl : null,
         data: {
           'full_name': fullName.trim(),
           'phone_number': phone.trim(),
@@ -86,16 +122,20 @@ class SupabaseAuthService implements AuthService {
       if (user == null) {
         return const ApiFailure<UserProfile>(
           ApiException(
-            message: 'Sign up failed. Please verify your email and try again.',
+            message: 'Sign up did not complete. Please check your details and try again.',
           ),
         );
       }
 
+      // Supabase `mailer_autoconfirm = false` creates the user and sends a
+      // verification link without returning an active session yet.
       if (response.session == null) {
-        return const ApiFailure<UserProfile>(
+        return ApiFailure<UserProfile>(
           ApiException(
             message:
-                'Account created! Please confirm your email link, then sign in.',
+                'Account created for ${email.trim()}! Check your email inbox '
+                '(and spam folder) to confirm your account, then sign in.',
+            statusCode: 202,
           ),
         );
       }
@@ -105,7 +145,7 @@ class SupabaseAuthService implements AuthService {
       return ApiSuccess<UserProfile>(profile);
     } on AuthException catch (e) {
       return ApiFailure<UserProfile>(
-        ApiException(message: e.message, statusCode: 400),
+        ApiException(message: _friendlyAuthMessage(e.message), statusCode: 400),
       );
     } catch (e) {
       return ApiFailure<UserProfile>(ApiException(message: e.toString()));
@@ -119,15 +159,6 @@ class SupabaseAuthService implements AuthService {
     required UserRole role,
     String? adminAccessCode,
   }) async {
-    if (role == UserRole.admin &&
-        (adminAccessCode == null || adminAccessCode.trim().length < 4)) {
-      return const ApiFailure<UserProfile>(
-        ApiException(
-          message: 'Enter your Admin access code (min 4 characters).',
-        ),
-      );
-    }
-
     try {
       final response = await _client.auth.signInWithPassword(
         email: identifier.trim(),
@@ -141,26 +172,13 @@ class SupabaseAuthService implements AuthService {
         );
       }
 
+      // Load the authoritative profile & role directly from Supabase Postgres.
       final profile = await _profileRepository.fetchOrCreateProfileForUser(user);
-
-      // Enforce authoritative role check from Supabase `profiles`.
-      if (profile.role != role) {
-        await _client.auth.signOut();
-        return ApiFailure<UserProfile>(
-          ApiException(
-            message:
-                'Account role is ${profile.role.shortLabel}. Switch to '
-                '${profile.role.shortLabel} tab to sign in.',
-            statusCode: 403,
-          ),
-        );
-      }
-
       _apiClient.cache.clear();
       return ApiSuccess<UserProfile>(profile);
     } on AuthException catch (e) {
       return ApiFailure<UserProfile>(
-        ApiException(message: e.message, statusCode: 401),
+        ApiException(message: _friendlyAuthMessage(e.message), statusCode: 401),
       );
     } catch (e) {
       return ApiFailure<UserProfile>(ApiException(message: e.toString()));
@@ -181,5 +199,22 @@ class SupabaseAuthService implements AuthService {
     } catch (e) {
       return ApiFailure<void>(ApiException(message: e.toString()));
     }
+  }
+
+  String _friendlyAuthMessage(String raw) {
+    final lower = raw.toLowerCase();
+    if (lower.contains('email not confirmed')) {
+      return 'Your email is not confirmed yet. Click the link sent to your email or tap "Resend confirmation email" below.';
+    }
+    if (lower.contains('invalid login credentials')) {
+      return 'Incorrect email or password. Double-check your credentials or create an account first.';
+    }
+    if (lower.contains('user already registered')) {
+      return 'An account with this email already exists. Try signing in instead.';
+    }
+    if (lower.contains('rate limit') || lower.contains('over_email_send_rate_limit')) {
+      return 'Too many email requests in a short time. Please wait a minute and try again.';
+    }
+    return raw;
   }
 }

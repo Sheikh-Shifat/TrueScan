@@ -13,9 +13,12 @@ import 'package:truescan/services/verification/product_anomaly_analyzer.dart';
 
 /// Test-only in-memory repositories simulating the 5-product Supabase Postgres
 /// registry (`TS-REAL-1001..1003` and `TS-FAKE-2001..2002`) without network I/O.
-AppController createTestController() {
+AppController createTestController({bool requireEmailConfirmation = false}) {
   final profileRepo = InMemoryProfileRepository();
-  final authService = InMemoryAuthService(profileRepo);
+  final authService = InMemoryAuthService(
+    profileRepo,
+    requireEmailConfirmation: requireEmailConfirmation,
+  );
   final verificationRepo = InMemoryVerificationRepository();
   final inventoryRepo = InMemoryInventoryRepository();
 
@@ -54,9 +57,13 @@ class InMemoryProfileRepository implements ProfileRepository {
 }
 
 class InMemoryAuthService implements AuthService {
-  InMemoryAuthService(this._profileRepo);
+  InMemoryAuthService(
+    this._profileRepo, {
+    this.requireEmailConfirmation = false,
+  });
 
   final InMemoryProfileRepository _profileRepo;
+  final bool requireEmailConfirmation;
 
   @override
   Future<Result<UserProfile>> signUpWithRole({
@@ -70,6 +77,15 @@ class InMemoryAuthService implements AuthService {
     String? adminDepartmentId,
     String? adminInviteCode,
   }) async {
+    if (requireEmailConfirmation) {
+      return ApiFailure<UserProfile>(
+        ApiException(
+          message:
+              'Account created for ${email.trim()}! Check your email inbox to confirm your account, then sign in.',
+          statusCode: 202,
+        ),
+      );
+    }
     final first = fullName.trim().split(RegExp(r'\s+')).first;
     final profile = UserProfile(
       id: 'test-${role.name}-1',

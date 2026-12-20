@@ -222,4 +222,80 @@ void main() {
     expect(find.byKey(const Key('fake_live_camera_view')), findsNothing);
     expect(find.byKey(const Key('manual_code_input')), findsOneWidget);
   });
+
+  testWidgets('Sign Up email confirmation shows green notice banner with Resend & Go to Sign In', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 1200);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final controller = createTestController(requireEmailConfirmation: true);
+    await tester.pumpWidget(TrueScanApp(controller: controller));
+
+    await tester.tap(find.byKey(const Key('welcome_get_started')));
+    await tester.pumpAndSettle();
+
+    // Only Customer and Retailer self-registration tabs exist (no broken Admin self-signup).
+    expect(find.byKey(const Key('auth_role_customer')), findsOneWidget);
+    expect(find.byKey(const Key('auth_role_retailer')), findsOneWidget);
+    expect(find.byKey(const Key('auth_role_admin')), findsNothing);
+
+    await tester.enterText(find.byKey(const Key('sign_up_name')), 'Amina Rahman');
+    await tester.enterText(
+      find.byKey(const Key('sign_up_email')),
+      'amina@example.com',
+    );
+    await tester.enterText(
+      find.byKey(const Key('sign_up_phone')),
+      '+880 1819-654321',
+    );
+    await tester.enterText(
+      find.byKey(const Key('sign_up_password')),
+      'safe-pass-123',
+    );
+
+    await tester.tap(find.byKey(const Key('sign_up_submit')));
+    await tester.pumpAndSettle();
+
+    // Shows green confirmation notice (not red error) with Resend & Go to Sign In.
+    expect(find.byKey(const Key('sign_up_notice_banner')), findsOneWidget);
+    expect(find.byKey(const Key('sign_up_error_banner')), findsNothing);
+    expect(find.byKey(const Key('sign_up_resend_btn')), findsOneWidget);
+    expect(find.byKey(const Key('sign_up_go_sign_in_btn')), findsOneWidget);
+  });
+
+  testWidgets('Sign In routes Customer cleanly with no broken GitHub button or admin code lockout', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 1200);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final controller = createTestController();
+    await tester.pumpWidget(TrueScanApp(controller: controller));
+
+    await tester.tap(find.byKey(const Key('welcome_sign_in')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('sign_in_github_btn')), findsNothing);
+    expect(find.byKey(const Key('sign_in_admin_code')), findsNothing);
+    expect(find.byKey(const Key('sign_in_forgot_password')), findsOneWidget);
+
+    await tester.enterText(
+      find.byKey(const Key('sign_in_email')),
+      'amina@example.com',
+    );
+    await tester.enterText(
+      find.byKey(const Key('sign_in_password')),
+      'safe-pass-123',
+    );
+    await tester.tap(find.byKey(const Key('sign_in_submit')));
+    await tester.pumpAndSettle();
+
+    // Customer login routes directly to Customer QR+Text Verification Shell.
+    expect(find.byKey(const Key('customer_verification_shell')), findsOneWidget);
+  });
 }

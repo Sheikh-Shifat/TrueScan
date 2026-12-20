@@ -31,6 +31,11 @@ create policy "Users can update own profile details"
   using (auth.uid() = id)
   with check (auth.uid() = id);
 
+drop policy if exists "Users can insert own profile" on public.profiles;
+create policy "Users can insert own profile"
+  on public.profiles for insert
+  with check (auth.uid() = id and role in ('customer', 'retailer'));
+
 -- Prevent authenticated clients from escalating their own role via REST update.
 create or replace function public.prevent_role_escalation()
 returns trigger
@@ -401,3 +406,11 @@ begin
     alter publication supabase_realtime add table public.scan_records;
   end if;
 end $$;
+
+-- 8. Explicit API role grants for anon & authenticated clients
+grant usage on schema public to anon, authenticated;
+grant select on public.products to anon, authenticated;
+grant select, insert, update on public.profiles to authenticated;
+grant select, insert, update, delete on public.inventory_items to authenticated;
+grant select, insert, update, delete on public.scan_records to authenticated;
+grant select, insert, update, delete on public.stock_history to authenticated;

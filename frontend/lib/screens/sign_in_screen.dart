@@ -6,16 +6,19 @@ import '../widgets/auth_role_switcher.dart';
 import 'main_shell_screen.dart';
 import 'sign_up_screen.dart';
 
-/// Role-aware Sign In screen for Customer, Shop Owner / Retailer, and Admin.
+/// Supabase-backed Sign In screen that automatically loads the user's
+/// authoritative role (Customer, Retailer, or Admin) from `public.profiles`.
 class SignInScreen extends StatefulWidget {
   const SignInScreen({
     super.key,
     required this.controller,
     this.initialRole,
+    this.initialEmail,
   });
 
   final AppController controller;
   final UserRole? initialRole;
+  final String? initialEmail;
 
   @override
   State<SignInScreen> createState() => _SignInScreenState();
@@ -25,16 +28,28 @@ class _SignInScreenState extends State<SignInScreen> {
   final _formKey = GlobalKey<FormState>();
   final _identifierController = TextEditingController();
   final _passwordController = TextEditingController();
-  final _adminCodeController = TextEditingController();
 
-  late UserRole _role = widget.initialRole ?? widget.controller.selectedRole;
+  late final UserRole _role =
+      widget.initialRole ?? widget.controller.selectedRole;
   bool _obscurePassword = true;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.initialEmail != null && widget.initialEmail!.isNotEmpty) {
+      _identifierController.text = widget.initialEmail!;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        widget.controller.clearAuthFeedback();
+      }
+    });
+  }
 
   @override
   void dispose() {
     _identifierController.dispose();
     _passwordController.dispose();
-    _adminCodeController.dispose();
     super.dispose();
   }
 
@@ -45,7 +60,6 @@ class _SignInScreenState extends State<SignInScreen> {
       role: _role,
       identifier: _identifierController.text,
       password: _passwordController.text,
-      adminAccessCode: _adminCodeController.text,
     );
 
     if (!mounted || !ok) return;
@@ -60,28 +74,47 @@ class _SignInScreenState extends State<SignInScreen> {
   @override
   Widget build(BuildContext context) {
     final accent = roleAccentColor(_role);
-    final subtitle = switch (_role) {
-      UserRole.customer =>
-        'Sign in to scan FMCG packs and view your verification history.',
-      UserRole.retailer =>
-        'Sign in to manage digital stock, expiry alerts & store trust score.',
-      UserRole.admin =>
-        'Sign in to review counterfeit anomaly reports & distributor logs.',
-    };
 
     return ListenableBuilder(
       listenable: widget.controller,
       builder: (context, _) {
         final errorMessage = widget.controller.authError;
+        final noticeMessage = widget.controller.authNotice;
+        final needsConfirmation = widget.controller.needsEmailConfirmation;
         final isBusy = widget.controller.isAuthBusy;
 
         return AuthPageLayout(
           role: _role,
           title: 'Welcome back',
-          subtitle: subtitle,
-          roleSelector: AuthRoleSwitcher(
-            selectedRole: _role,
-            onChanged: (role) => setState(() => _role = role),
+          subtitle:
+              'Sign in with your Supabase account. Your Customer, Retailer, '
+              'or Admin workspace loads automatically.',
+          roleSelector: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+            decoration: BoxDecoration(
+              color: AppColors.surfaceSoftBlue,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: const Row(
+              children: [
+                Icon(
+                  Icons.verified_user_outlined,
+                  size: 18,
+                  color: AppColors.primaryDark,
+                ),
+                SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'Supabase Auth · Role synced from Postgres',
+                    style: TextStyle(
+                      color: AppColors.primaryDark,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
           form: Form(
             key: _formKey,
@@ -92,13 +125,9 @@ class _SignInScreenState extends State<SignInScreen> {
                   key: const Key('sign_in_email'),
                   controller: _identifierController,
                   keyboardType: TextInputType.emailAddress,
-                  decoration: InputDecoration(
-                    labelText: _role == UserRole.retailer
-                        ? 'Store email address'
-                        : _role == UserRole.admin
-                        ? 'Admin work email'
-                        : 'Email address',
-                    prefixIcon: const Icon(Icons.mail_outline_rounded),
+                  decoration: const InputDecoration(
+                    labelText: 'Email address',
+                    prefixIcon: Icon(Icons.mail_outline_rounded),
                   ),
                   validator: validateAuthEmail,
                 ),
@@ -126,45 +155,80 @@ class _SignInScreenState extends State<SignInScreen> {
                   validator: validateAuthPassword,
                   onFieldSubmitted: (_) => _submit(),
                 ),
-                if (_role == UserRole.admin) ...[
-                  const SizedBox(height: 14),
-                  TextFormField(
-                    key: const Key('sign_in_admin_code'),
-                    controller: _adminCodeController,
-                    decoration: const InputDecoration(
-                      labelText: 'Admin access code',
-                      hintText: 'e.g. ADMIN-2026',
-                      prefixIcon: Icon(Icons.vpn_key_outlined),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton(
+                    key: const Key('sign_in_forgot_password'),
+                    onPressed: isBusy
+                        ? null
+                        : () => widget.controller.sendPasswordResetEmail(
+                            _identifierController.text,
+                          ),
+                    child: const Text('Forgot password?'),
+                  ),
+                ),
+                if (noticeMessage != null) ...[
+                  const SizedBox(height: 6),
+                  Container(
+                    key: const Key('sign_in_notice_banner'),
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: AppColors.mintSoft,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: AppColors.teal.withValues(alpha: 0.45),
+                      ),
                     ),
-                    validator: (value) {
-                      if (_role != UserRole.admin) return null;
-                      if (value == null || value.trim().length < 4) {
-                        return 'Enter admin access code (min 4 characters)';
-                      }
-                      return null;
-                    },
+                    child: Text(
+                      noticeMessage,
+                      style: const TextStyle(
+                        color: AppColors.mintText,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
                   ),
                 ],
                 if (errorMessage != null) ...[
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 8),
                   Container(
+                    key: const Key('sign_in_error_banner'),
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
                       color: AppColors.redSoft,
                       borderRadius: BorderRadius.circular(12),
                       border: Border.all(color: AppColors.redTint),
                     ),
-                    child: Text(
-                      errorMessage,
-                      style: const TextStyle(
-                        color: AppColors.red,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                      ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          errorMessage,
+                          style: const TextStyle(
+                            color: AppColors.red,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        if (needsConfirmation) ...[
+                          const SizedBox(height: 8),
+                          TextButton.icon(
+                            key: const Key('sign_in_resend_btn'),
+                            onPressed: isBusy
+                                ? null
+                                : () => widget.controller
+                                      .resendConfirmationEmail(
+                                        _identifierController.text,
+                                      ),
+                            icon: const Icon(Icons.refresh_rounded, size: 17),
+                            label: const Text('Resend confirmation email'),
+                          ),
+                        ],
+                      ],
                     ),
                   ),
                 ],
-                const SizedBox(height: 16),
+                const SizedBox(height: 12),
                 FilledButton(
                   key: const Key('sign_in_submit'),
                   onPressed: isBusy ? null : _submit,
@@ -181,22 +245,8 @@ class _SignInScreenState extends State<SignInScreen> {
                             color: Colors.white,
                           ),
                         )
-                      : Text('Sign in as ${_role.shortLabel}'),
+                      : const Text('Sign In'),
                 ),
-                if (widget.controller.supportsGitHubAuth) ...[
-                  const SizedBox(height: 10),
-                  OutlinedButton.icon(
-                    key: const Key('sign_in_github_btn'),
-                    onPressed: isBusy
-                        ? null
-                        : () => widget.controller.signInWithGitHub(),
-                    style: OutlinedButton.styleFrom(
-                      minimumSize: const Size.fromHeight(48),
-                    ),
-                    icon: const Icon(Icons.code_rounded, size: 19),
-                    label: const Text('Continue with GitHub'),
-                  ),
-                ],
               ],
             ),
           ),
@@ -215,12 +265,14 @@ class _SignInScreenState extends State<SignInScreen> {
                     MaterialPageRoute<void>(
                       builder: (_) => SignUpScreen(
                         controller: widget.controller,
-                        initialRole: _role,
+                        initialRole: _role == UserRole.admin
+                            ? UserRole.customer
+                            : _role,
                       ),
                     ),
                   );
                 },
-                child: const Text('Sign Up'),
+                child: const Text('Create Account'),
               ),
             ],
           ),

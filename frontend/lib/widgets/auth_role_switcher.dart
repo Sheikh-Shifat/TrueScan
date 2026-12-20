@@ -17,10 +17,12 @@ class AuthRoleSwitcher extends StatelessWidget {
     super.key,
     required this.selectedRole,
     required this.onChanged,
+    this.roles = UserRole.values,
   });
 
   final UserRole selectedRole;
   final ValueChanged<UserRole> onChanged;
+  final List<UserRole> roles;
 
   @override
   Widget build(BuildContext context) {
@@ -31,7 +33,7 @@ class AuthRoleSwitcher extends StatelessWidget {
         borderRadius: BorderRadius.circular(18),
       ),
       child: Row(
-        children: UserRole.values.map((role) {
+        children: roles.map((role) {
           final selected = role == selectedRole;
           final accent = roleAccentColor(role);
           return Expanded(
