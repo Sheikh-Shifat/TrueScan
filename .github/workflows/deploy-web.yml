@@ -12,9 +12,11 @@ on:
 
 permissions:
   contents: write
+  pages: write
+  id-token: write
 
 concurrency:
-  group: truescan-release
+  group: pages
   cancel-in-progress: true
 
 jobs:
@@ -46,6 +48,9 @@ jobs:
         run: |
           flutter analyze
           flutter test
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
 
       - name: Build standalone Web release for GitHub Pages
         working-directory: frontend
@@ -84,6 +89,11 @@ jobs:
           cp frontend/build/app/outputs/flutter-apk/app-release.apk release-assets/TrueScan-release.apk
           touch frontend/build/web/.nojekyll
 
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: frontend/build/web
+
       - name: Upload APK build artifact
         uses: actions/upload-artifact@v4
         with:
@@ -103,10 +113,13 @@ jobs:
           files: release-assets/TrueScan-release.apk
           make_latest: true
 
-      - name: Deploy standalone Web app to GitHub Pages (gh-pages branch)
-        uses: peaceiris/actions-gh-pages@v4
-        with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_dir: ./frontend/build/web
-          publish_branch: gh-pages
-          force_orphan: true
+  deploy_pages:
+    needs: build_and_release
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
