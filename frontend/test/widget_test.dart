@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:truescan/controllers/app_controller.dart';
 import 'package:truescan/main.dart';
+import 'package:truescan/models/scan_record.dart';
+import 'package:truescan/screens/authenticate_screen.dart';
 
 void main() {
   testWidgets('WelcomeScreen renders and Customer Sign Up validates & enters shell', (
@@ -184,5 +186,106 @@ void main() {
 
     expect(find.text('Rahim Hossain'), findsOneWidget);
     expect(find.text('Fake Buster'), findsOneWidget);
+  });
+
+  testWidgets('QR Code / Barcode / Open scanner activates live camera and verifies real decoded code', (
+    tester,
+  ) async {
+    final controller = AppController.createMock();
+    controller.prepareShellEntry(initialTab: 1);
+
+    void Function(String code, ScanMode mode)? triggerDetect;
+    ScanMode? lastCameraMode;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ListenableBuilder(
+            listenable: controller,
+            builder: (context, _) => AuthenticateScreen(
+              controller: controller,
+              liveCameraBuilder: ({
+                required scanMode,
+                required onDetected,
+                required onClose,
+                required onSwitchToManual,
+              }) {
+                lastCameraMode = scanMode;
+                triggerDetect = onDetected;
+                return Container(
+                  key: const Key('fake_live_camera_view'),
+                  alignment: Alignment.center,
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text('Camera Active: ${scanMode.label}'),
+                      TextButton(
+                        key: const Key('fake_close_camera'),
+                        onPressed: onClose,
+                        child: const Text('Close'),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+
+    // Initially camera is idle until user taps QR Code / Barcode / Open scanner.
+    expect(find.byKey(const Key('fake_live_camera_view')), findsNothing);
+    expect(find.byKey(const Key('open_scanner_button')), findsOneWidget);
+
+    // Tapping QR Code tile immediately opens the live camera in QR mode.
+    await tester.tap(find.byKey(const Key('scan_mode_qr')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('fake_live_camera_view')), findsOneWidget);
+    expect(lastCameraMode, ScanMode.qrCode);
+
+    // Simulate a real QR code being decoded by the camera.
+    triggerDetect!.call('https://truescan.example/batch-42', ScanMode.qrCode);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pumpAndSettle();
+
+    // Camera closes automatically and verification result displays the exact decoded payload.
+    expect(find.byKey(const Key('fake_live_camera_view')), findsNothing);
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('scan_result_card')),
+      200.0,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.byKey(const Key('scan_result_card')), findsOneWidget);
+    expect(find.text('https://truescan.example/batch-42'), findsOneWidget);
+
+    // Scroll back up to mode tiles and tap Barcode tile to open live camera in Barcode mode.
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('scan_mode_barcode')),
+      -200.0,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.byKey(const Key('scan_mode_barcode')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('fake_live_camera_view')), findsOneWidget);
+    expect(lastCameraMode, ScanMode.barcode);
+
+    // Tapping Manual closes the live camera and shows the manual text field.
+    await tester.tap(find.byKey(const Key('scan_mode_manual')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('fake_live_camera_view')), findsNothing);
+    expect(find.byKey(const Key('manual_code_input')), findsOneWidget);
+
+    // Switching back to QR mode and then navigating away from tab 1 closes the camera.
+    await tester.tap(find.byKey(const Key('scan_mode_qr')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('fake_live_camera_view')), findsOneWidget);
+
+    controller.setTab(0);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('fake_live_camera_view')), findsNothing);
   });
 }

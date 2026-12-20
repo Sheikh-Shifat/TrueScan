@@ -8,9 +8,14 @@ import '../widgets/status_badge.dart';
 
 /// Authenticate / Scan screen matching the TrueScan Figma layout.
 class AuthenticateScreen extends StatefulWidget {
-  const AuthenticateScreen({super.key, required this.controller});
+  const AuthenticateScreen({
+    super.key,
+    required this.controller,
+    this.liveCameraBuilder,
+  });
 
   final AppController controller;
+  final LiveCameraBuilder? liveCameraBuilder;
 
   @override
   State<AuthenticateScreen> createState() => _AuthenticateScreenState();
@@ -18,15 +23,61 @@ class AuthenticateScreen extends StatefulWidget {
 
 class _AuthenticateScreenState extends State<AuthenticateScreen> {
   final TextEditingController _manualCodeController = TextEditingController();
+  bool _isCameraActive = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_handleControllerUpdate);
+  }
+
+  @override
+  void didUpdateWidget(covariant AuthenticateScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_handleControllerUpdate);
+      widget.controller.addListener(_handleControllerUpdate);
+    }
+  }
 
   @override
   void dispose() {
+    widget.controller.removeListener(_handleControllerUpdate);
     _manualCodeController.dispose();
     super.dispose();
   }
 
+  void _handleControllerUpdate() {
+    // MainShellScreen uses an IndexedStack, so stop the camera automatically
+    // whenever the user navigates away from the Authenticate tab.
+    if (_isCameraActive && widget.controller.activeTabIndex != 1) {
+      setState(() => _isCameraActive = false);
+    }
+  }
+
   Future<void> _runSampleScan(String code, ScanMode mode) async {
+    if (_isCameraActive) {
+      setState(() => _isCameraActive = false);
+    }
     await widget.controller.verifyProductCode(code, mode: mode);
+  }
+
+  void _openCameraForMode(ScanMode mode) {
+    widget.controller.setScanMode(mode);
+    if (!_isCameraActive) {
+      setState(() => _isCameraActive = true);
+    }
+  }
+
+  void _closeCamera() {
+    if (_isCameraActive) {
+      setState(() => _isCameraActive = false);
+    }
+  }
+
+  void _switchToManual() {
+    widget.controller.setScanMode(ScanMode.manual);
+    _closeCamera();
   }
 
   Future<void> _handleOpenScanner() async {
@@ -39,7 +90,25 @@ class _AuthenticateScreenState extends State<AuthenticateScreen> {
       );
       return;
     }
-    await _runSampleScan('890123456001', mode);
+    setState(() => _isCameraActive = true);
+  }
+
+  Future<void> _handleLiveCodeDetected(
+    String code,
+    ScanMode detectedMode,
+  ) async {
+    if (mounted) {
+      setState(() => _isCameraActive = false);
+    }
+    widget.controller.setScanMode(detectedMode);
+    await widget.controller.verifyProductCode(code, mode: detectedMode);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Scanned ${detectedMode.label}: $code'),
+        ),
+      );
+    }
   }
 
   @override
@@ -72,35 +141,44 @@ class _AuthenticateScreenState extends State<AuthenticateScreen> {
         const SizedBox(height: 20),
         ScanViewfinder(
           isScanning: controller.isScanning,
+          isCameraActive: _isCameraActive,
+          scanMode: controller.scanMode,
           onOpenScanner: _handleOpenScanner,
+          onCloseScanner: _closeCamera,
+          onCodeDetected: _handleLiveCodeDetected,
+          onSwitchToManual: _switchToManual,
+          liveCameraBuilder: widget.liveCameraBuilder,
         ),
         const SizedBox(height: 18),
         Row(
           children: [
             Expanded(
               child: _ModeTile(
+                key: const Key('scan_mode_barcode'),
                 icon: Icons.qr_code_scanner_rounded,
                 label: 'Barcode',
                 selected: controller.scanMode == ScanMode.barcode,
-                onTap: () => controller.setScanMode(ScanMode.barcode),
+                onTap: () => _openCameraForMode(ScanMode.barcode),
               ),
             ),
             const SizedBox(width: 10),
             Expanded(
               child: _ModeTile(
+                key: const Key('scan_mode_qr'),
                 icon: Icons.qr_code_2_rounded,
                 label: 'QR Code',
                 selected: controller.scanMode == ScanMode.qrCode,
-                onTap: () => controller.setScanMode(ScanMode.qrCode),
+                onTap: () => _openCameraForMode(ScanMode.qrCode),
               ),
             ),
             const SizedBox(width: 10),
             Expanded(
               child: _ModeTile(
+                key: const Key('scan_mode_manual'),
                 icon: Icons.keyboard_alt_outlined,
                 label: 'Manual',
                 selected: controller.scanMode == ScanMode.manual,
-                onTap: () => controller.setScanMode(ScanMode.manual),
+                onTap: _switchToManual,
               ),
             ),
           ],
@@ -194,6 +272,11 @@ class _AuthenticateScreenState extends State<AuthenticateScreen> {
           _VerificationResultCard(
             record: result,
             aiNote: controller.lastAiNote,
+            onScanAnother: () => _openCameraForMode(
+              controller.scanMode == ScanMode.manual
+                  ? ScanMode.qrCode
+                  : controller.scanMode,
+            ),
             onReport: result.reported
                 ? null
                 : () async {
@@ -217,6 +300,7 @@ class _AuthenticateScreenState extends State<AuthenticateScreen> {
 
 class _ModeTile extends StatelessWidget {
   const _ModeTile({
+    super.key,
     required this.icon,
     required this.label,
     required this.selected,
@@ -271,11 +355,13 @@ class _VerificationResultCard extends StatelessWidget {
   const _VerificationResultCard({
     required this.record,
     required this.aiNote,
+    required this.onScanAnother,
     this.onReport,
   });
 
   final ScanRecord record;
   final String? aiNote;
+  final VoidCallback onScanAnother;
   final VoidCallback? onReport;
 
   @override
@@ -351,6 +437,7 @@ class _VerificationResultCard extends StatelessWidget {
             ],
           ),
           const Divider(height: 24, color: AppColors.borderSoft),
+          _ResultRow(label: 'Mode', value: record.mode.label),
           _ResultRow(label: 'Code', value: record.code),
           _ResultRow(label: 'Batch', value: record.batchCode),
           _ResultRow(
@@ -378,8 +465,18 @@ class _VerificationResultCard extends StatelessWidget {
               ),
             ),
           ],
+          const SizedBox(height: 14),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              key: const Key('scan_another_button'),
+              onPressed: onScanAnother,
+              icon: const Icon(Icons.qr_code_scanner_rounded, size: 18),
+              label: const Text('Scan another'),
+            ),
+          ),
           if (record.verdict != ScanVerdict.genuine && onReport != null) ...[
-            const SizedBox(height: 14),
+            const SizedBox(height: 10),
             SizedBox(
               width: double.infinity,
               child: FilledButton.icon(

@@ -171,22 +171,45 @@ class MockVerificationRepository implements VerificationRepository {
       );
     }
 
+    if (code.isEmpty ||
+        code == '890123456001' ||
+        code == '890123456003' ||
+        lower.contains('shuddho') ||
+        lower.contains('dudh') ||
+        lower.contains('genuine') ||
+        lower.contains('verified')) {
+      return ScanRecord(
+        id: id,
+        productName: code == '890123456003'
+            ? 'Dudh Bari UHT Milk 1L'
+            : 'Shuddho Soybean Oil 5L',
+        brand: code == '890123456003'
+            ? 'Dudh Bari Dairy Co.'
+            : 'Shuddho Agro Ltd.',
+        code: code.isEmpty ? '890123456001' : code,
+        batchCode: code == '890123456003' ? 'DB-2026-88A' : 'SH-2026-11B',
+        mfgDate: '14 Oct 2026',
+        expiryDate: code == '890123456003' ? '07 Dec 2026' : '14 Oct 2027',
+        verdict: ScanVerdict.genuine,
+        timeLabel: 'Just now',
+        mode: mode,
+        distributorName: 'Dhaka North Authorized Depot',
+      );
+    }
+
     return ScanRecord(
       id: id,
-      productName: code == '890123456003'
-          ? 'Dudh Bari UHT Milk 1L'
-          : 'Shuddho Soybean Oil 5L',
-      brand: code == '890123456003'
-          ? 'Dudh Bari Dairy Co.'
-          : 'Shuddho Agro Ltd.',
-      code: code.isEmpty ? '890123456001' : code,
-      batchCode: code == '890123456003' ? 'DB-2026-88A' : 'SH-2026-11B',
-      mfgDate: '14 Oct 2026',
-      expiryDate: code == '890123456003' ? '07 Dec 2026' : '14 Oct 2027',
-      verdict: ScanVerdict.genuine,
+      productName: 'Scanned ${mode.label}',
+      brand: 'External / Unregistered Code',
+      code: code,
+      batchCode: 'LIVE-SCAN',
+      mfgDate: '—',
+      expiryDate: '—',
+      verdict: ScanVerdict.notRegistered,
       timeLabel: 'Just now',
       mode: mode,
-      distributorName: 'Dhaka North Authorized Depot',
+      anomalyNote:
+          'Decoded live ${mode.label}: "$code". Code is not in TrueScan manufacturer registry yet.',
     );
   }
 }
