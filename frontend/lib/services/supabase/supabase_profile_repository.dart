@@ -21,22 +21,22 @@ class SupabaseProfileRepository implements ProfileRepository {
   static const List<SellerBadge> _defaultBadges = [
     SellerBadge(
       id: 'bdg-verified',
-      title: 'Supabase Synced',
-      subtitle: 'Live Postgres account',
+      title: 'Verified Account',
+      subtitle: 'Active member',
       icon: Icons.verified_user_outlined,
       color: AppColors.teal,
     ),
     SellerBadge(
       id: 'bdg-scanner',
-      title: 'Live Scanner',
-      subtitle: 'QR & Text verified',
+      title: 'Product Verifier',
+      subtitle: 'QR & code checks',
       icon: Icons.qr_code_scanner_rounded,
       color: AppColors.primaryDark,
     ),
     SellerBadge(
       id: 'bdg-early-adopter',
-      title: 'TrueScan 2026',
-      subtitle: 'Active member',
+      title: 'TrueScan Member',
+      subtitle: 'Joined 2026',
       icon: Icons.auto_awesome_outlined,
       color: AppColors.amberDark,
     ),

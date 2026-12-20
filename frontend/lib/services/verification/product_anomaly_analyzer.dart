@@ -12,19 +12,18 @@ class ProductAnomalyAnalyzer implements AiInsightService {
       return record.anomalyNote!;
     }
     return switch (record.verdict) {
-      ScanVerdict.genuine =>
-        'Verified REAL in Supabase Postgres · Authentic manufacturer batch.',
+      ScanVerdict.genuine => 'Authentic manufacturer batch verified.',
       ScanVerdict.suspicious =>
-        'FAKE / Counterfeit alert · Do not purchase or stock this batch.',
+        'Counterfeit alert · Do not purchase or stock this batch.',
       ScanVerdict.notRegistered =>
-        'Code not found in TrueScan Supabase registry · Verify distributor invoice.',
+        'Code not found in TrueScan registry · Verify distributor invoice.',
     };
   }
 
   @override
   Future<String> generateShopBriefing(ShopSummary summary) async {
     if (summary.scansThisWeek == 0 && summary.totalProductsCount == 0) {
-      return 'Connected to live Supabase Postgres. Scan products or add stock to see shop insights.';
+      return 'Scan products or add stock to see shop insights.';
     }
     return 'Trust score ${summary.trustScorePercent}% · '
         '${summary.totalProductsCount} products tracked · '

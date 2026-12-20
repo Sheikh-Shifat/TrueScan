@@ -232,15 +232,6 @@ class AuthPageLayout extends StatelessWidget {
                   ),
                   const SizedBox(height: 18),
                   footer,
-                  const SizedBox(height: 10),
-                  const Text(
-                    'Live Supabase Auth & Postgres RBAC',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: AppColors.textSecondary,
-                      fontSize: 12,
-                    ),
-                  ),
                 ],
               ),
             ),

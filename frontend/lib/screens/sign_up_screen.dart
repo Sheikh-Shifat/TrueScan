@@ -95,11 +95,10 @@ class _SignUpScreenState extends State<SignUpScreen> {
     final accent = roleAccentColor(_role);
     final subtitle = switch (_role) {
       UserRole.customer =>
-        'Create a Customer account for QR Code Scan & Text Code verification.',
+        'Create an account to scan QR codes and verify products.',
       UserRole.retailer =>
-        'Register your shop for live Supabase stock, expiry alerts & trust score.',
-      UserRole.admin =>
-        'Admin accounts are assigned directly in Supabase Postgres.',
+        'Register your shop to manage stock and verify products.',
+      UserRole.admin => 'Admin accounts are assigned by an administrator.',
     };
 
     return ListenableBuilder(

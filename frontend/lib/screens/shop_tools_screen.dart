@@ -415,7 +415,7 @@ class ShopToolsScreen extends StatelessWidget {
                 );
                 if (sheetCtx.mounted) Navigator.pop(sheetCtx);
               },
-              child: const Text('Save to Supabase Stock'),
+              child: const Text('Save Product'),
             ),
           ],
         ),

@@ -203,6 +203,9 @@ class SupabaseAuthService implements AuthService {
 
   String _friendlyAuthMessage(String raw) {
     final lower = raw.toLowerCase();
+    if (lower.contains('database error saving new user')) {
+      return 'Account setup in Supabase is incomplete. Please run database/supabase_schema.sql in Supabase SQL Editor and try again.';
+    }
     if (lower.contains('email not confirmed')) {
       return 'Your email is not confirmed yet. Click the link sent to your email or tap "Resend confirmation email" below.';
     }

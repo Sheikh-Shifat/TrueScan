@@ -18,6 +18,23 @@ create table if not exists public.profiles (
   updated_at timestamptz not null default now()
 );
 
+-- Self-heal existing public.profiles tables that may have been created earlier
+-- with missing columns or an older role check constraint.
+alter table public.profiles add column if not exists email text not null default '';
+alter table public.profiles add column if not exists full_name text not null default 'TrueScan User';
+alter table public.profiles add column if not exists phone text default '';
+alter table public.profiles add column if not exists role text not null default 'customer';
+alter table public.profiles add column if not exists shop_name text default 'Personal Shopper Account';
+alter table public.profiles add column if not exists location text default 'Dhaka';
+alter table public.profiles add column if not exists scans_count int not null default 0;
+alter table public.profiles add column if not exists reports_count int not null default 0;
+alter table public.profiles add column if not exists created_at timestamptz not null default now();
+alter table public.profiles add column if not exists updated_at timestamptz not null default now();
+
+alter table public.profiles drop constraint if exists profiles_role_check;
+alter table public.profiles
+  add constraint profiles_role_check check (role in ('customer', 'retailer', 'admin'));
+
 alter table public.profiles enable row level security;
 
 drop policy if exists "Users can read own profile" on public.profiles;
@@ -86,35 +103,43 @@ begin
     split_part(coalesce(new.email, 'User'), '@', 1)
   );
 
-  insert into public.profiles (
-    id, email, full_name, phone, role, shop_name, location
-  ) values (
-    new.id,
-    coalesce(new.email, ''),
-    v_full_name,
-    coalesce(
-      nullif(trim(new.raw_user_meta_data ->> 'phone_number'), ''),
-      nullif(trim(new.raw_user_meta_data ->> 'phone'), ''),
-      ''
-    ),
-    v_role,
-    coalesce(
-      nullif(trim(new.raw_user_meta_data ->> 'shop_name'), ''),
-      case when v_role = 'retailer' then 'My TrueScan Store' else 'Personal Shopper Account' end
-    ),
-    coalesce(
-      nullif(trim(new.raw_user_meta_data ->> 'shop_area'), ''),
-      nullif(trim(new.raw_user_meta_data ->> 'location'), ''),
-      'Dhaka'
+  begin
+    insert into public.profiles (
+      id, email, full_name, phone, role, shop_name, location
+    ) values (
+      new.id,
+      coalesce(new.email, ''),
+      v_full_name,
+      coalesce(
+        nullif(trim(new.raw_user_meta_data ->> 'phone_number'), ''),
+        nullif(trim(new.raw_user_meta_data ->> 'phone'), ''),
+        ''
+      ),
+      v_role,
+      coalesce(
+        nullif(trim(new.raw_user_meta_data ->> 'shop_name'), ''),
+        case when v_role = 'retailer' then 'My TrueScan Store' else 'Personal Shopper Account' end
+      ),
+      coalesce(
+        nullif(trim(new.raw_user_meta_data ->> 'shop_area'), ''),
+        nullif(trim(new.raw_user_meta_data ->> 'location'), ''),
+        'Dhaka'
+      )
     )
-  )
-  on conflict (id) do nothing;
+    on conflict (id) do nothing;
+  exception when others then
+    -- Never abort auth.users signup; the Flutter client also upserts the
+    -- profile row on sign-in / sign-up via fetchOrCreateProfileForUser.
+    raise warning 'handle_new_user skipped profile insert for %: %', new.id, sqlerrm;
+  end;
 
   return new;
 end;
 $$;
 
 drop trigger if exists on_auth_user_created on auth.users;
+drop trigger if exists handle_new_user_trigger on auth.users;
+drop trigger if exists create_profile_on_signup on auth.users;
 create trigger on_auth_user_created
   after insert on auth.users
   for each row execute procedure public.handle_new_user();
@@ -414,3 +439,6 @@ grant select, insert, update on public.profiles to authenticated;
 grant select, insert, update, delete on public.inventory_items to authenticated;
 grant select, insert, update, delete on public.scan_records to authenticated;
 grant select, insert, update, delete on public.stock_history to authenticated;
+
+-- 9. Reload PostgREST schema cache immediately
+notify pgrst, 'reload schema';

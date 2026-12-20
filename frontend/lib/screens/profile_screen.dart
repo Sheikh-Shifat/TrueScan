@@ -27,7 +27,7 @@ class ProfileScreen extends StatelessWidget {
           profile: resolved,
           onSettingsTap: () => _showFeedback(
             context,
-            'Role: ${resolved.role.label} (managed by Supabase RBAC)',
+            'Account type: ${resolved.role.label}',
           ),
         ),
         const SizedBox(height: 22),
@@ -93,7 +93,7 @@ class ProfileScreen extends StatelessWidget {
                 fg: AppColors.primaryDark,
                 onTap: () => _showFeedback(
                   context,
-                  'Role: ${resolved.role.label} (managed by Supabase RBAC)',
+                  'Account type: ${resolved.role.label}',
                 ),
               ),
               _SettingsTile(
@@ -559,7 +559,7 @@ const UserProfile _fallbackProfile = UserProfile(
   fullName: 'TrueScan Account',
   shopName: 'Not signed in',
   locationLabel: '—',
-  tierLabel: 'Supabase Auth',
+  tierLabel: 'TrueScan Member',
   role: UserRole.retailer,
   scansCount: 0,
   reportsCount: 0,

@@ -6,29 +6,30 @@ import 'package:truescan/screens/authenticate_screen.dart';
 import 'fakes/in_memory_services.dart';
 
 void main() {
-  testWidgets('WelcomeScreen has no demo triggers and offers Customer QR/Text + APK download', (
+  testWidgets('WelcomeScreen requires login, hides APK download on non-web, and has clean copy', (
     tester,
   ) async {
     final controller = createTestController();
     await tester.pumpWidget(TrueScanApp(controller: controller));
 
-    expect(
-      find.text('Verify FMCG Authenticity & Manage Smart Shop Inventory'),
-      findsOneWidget,
-    );
-    // All old mock/demo buttons must be removed.
+    expect(find.text('Verify Products & Manage Shop Stock'), findsOneWidget);
+
+    // No unauthenticated scan bypass and no Download APK button inside mobile app (!kIsWeb).
+    expect(find.byKey(const Key('welcome_customer_verify')), findsNothing);
+    expect(find.byKey(const Key('welcome_download_apk')), findsNothing);
+
+    // No demo or AI/technical jargon on the welcome screen.
     expect(find.text('Quick Scan Demo'), findsNothing);
     expect(find.text('Dashboard Preview'), findsNothing);
-    expect(find.text('v1.0 Demo'), findsNothing);
+    expect(find.text('Supabase Realtime'), findsNothing);
+    expect(find.text('FMCG Authenticity & Smart Shop OS'), findsNothing);
+    expect(find.text('Asol or Fake? Check in 2 seconds'), findsNothing);
 
-    // Customer verification CTA & Android APK download CTA are visible.
-    expect(find.byKey(const Key('welcome_customer_verify')), findsOneWidget);
-    expect(find.byKey(const Key('welcome_download_apk')), findsOneWidget);
     expect(find.byKey(const Key('welcome_get_started')), findsOneWidget);
     expect(find.byKey(const Key('welcome_sign_in')), findsOneWidget);
   });
 
-  testWidgets('Customer role strictly shows QR Code Scan & Text Code verification (no shop tabs or mock chips)', (
+  testWidgets('Customer Sign In opens QR Code Scan & Text Code verification only (no shop tabs)', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(800, 1200);
@@ -39,15 +40,30 @@ void main() {
     final controller = createTestController();
     await tester.pumpWidget(TrueScanApp(controller: controller));
 
-    await tester.ensureVisible(find.byKey(const Key('welcome_customer_verify')));
-    await tester.tap(find.byKey(const Key('welcome_customer_verify')));
+    // Customer must sign in before scanning.
+    await tester.tap(find.byKey(const Key('welcome_sign_in')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('sign_in_github_btn')), findsNothing);
+    expect(find.byKey(const Key('sign_in_admin_code')), findsNothing);
+    expect(find.byKey(const Key('sign_in_forgot_password')), findsOneWidget);
+
+    await tester.enterText(
+      find.byKey(const Key('sign_in_email')),
+      'amina@example.com',
+    );
+    await tester.enterText(
+      find.byKey(const Key('sign_in_password')),
+      'safe-pass-123',
+    );
+    await tester.tap(find.byKey(const Key('sign_in_submit')));
     await tester.pumpAndSettle();
 
     // Customer enters the dedicated verification-only shell.
     expect(find.byKey(const Key('customer_verification_shell')), findsOneWidget);
     expect(find.text('Verify Product'), findsOneWidget);
 
-    // No Shop Home, Shop Tools, Barcode tile, or Interactive mock scan triggers!
+    // No Shop Home, Shop Tools, Barcode tile, or mock scan triggers.
     expect(find.byKey(const Key('nav_tab_home')), findsNothing);
     expect(find.byKey(const Key('nav_tab_others')), findsNothing);
     expect(find.byKey(const Key('scan_mode_barcode')), findsNothing);
@@ -76,7 +92,7 @@ void main() {
       200.0,
       scrollable: find.byType(Scrollable).first,
     );
-    expect(find.text('REAL · Verified Authentic'), findsOneWidget);
+    expect(find.text('Verified Authentic'), findsOneWidget);
     expect(find.text('Shuddho Soybean Oil 5L'), findsOneWidget);
 
     // Verify a FAKE product code.
@@ -98,7 +114,7 @@ void main() {
       200.0,
       scrollable: find.byType(Scrollable).first,
     );
-    expect(find.text('FAKE · Counterfeit Alert'), findsOneWidget);
+    expect(find.text('Counterfeit Alert'), findsOneWidget);
     expect(find.text('Komol Beauty Cream 50g'), findsOneWidget);
   });
 
@@ -116,7 +132,6 @@ void main() {
     await tester.tap(find.byKey(const Key('welcome_get_started')));
     await tester.pumpAndSettle();
 
-    // Demo auto-fill button must be gone.
     expect(find.byKey(const Key('sign_up_autofill_demo')), findsNothing);
     expect(find.byKey(const Key('sign_up_shop_name')), findsOneWidget);
 
@@ -187,13 +202,11 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Tapping QR Code Scan immediately opens the live camera.
     await tester.tap(find.byKey(const Key('scan_mode_qr')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('fake_live_camera_view')), findsOneWidget);
     expect(lastCameraMode, ScanMode.qrCode);
 
-    // Simulate decoding a REAL product QR code from camera.
     triggerDetect!.call('TS-REAL-1002', ScanMode.qrCode);
     await tester.pumpAndSettle();
 
@@ -203,11 +216,10 @@ void main() {
       200.0,
       scrollable: find.byType(Scrollable).first,
     );
-    expect(find.text('REAL · Verified Authentic'), findsOneWidget);
+    expect(find.text('Verified Authentic'), findsOneWidget);
     expect(find.text('Dudh Bari UHT Milk 1L'), findsOneWidget);
     expect(find.text('TS-REAL-1002'), findsOneWidget);
 
-    // Re-open QR camera and then switch to Text Code -> camera closes cleanly.
     await tester.scrollUntilVisible(
       find.byKey(const Key('scan_mode_qr')),
       -200.0,
@@ -237,7 +249,6 @@ void main() {
     await tester.tap(find.byKey(const Key('welcome_get_started')));
     await tester.pumpAndSettle();
 
-    // Only Customer and Retailer self-registration tabs exist (no broken Admin self-signup).
     expect(find.byKey(const Key('auth_role_customer')), findsOneWidget);
     expect(find.byKey(const Key('auth_role_retailer')), findsOneWidget);
     expect(find.byKey(const Key('auth_role_admin')), findsNothing);
@@ -259,43 +270,9 @@ void main() {
     await tester.tap(find.byKey(const Key('sign_up_submit')));
     await tester.pumpAndSettle();
 
-    // Shows green confirmation notice (not red error) with Resend & Go to Sign In.
     expect(find.byKey(const Key('sign_up_notice_banner')), findsOneWidget);
     expect(find.byKey(const Key('sign_up_error_banner')), findsNothing);
     expect(find.byKey(const Key('sign_up_resend_btn')), findsOneWidget);
     expect(find.byKey(const Key('sign_up_go_sign_in_btn')), findsOneWidget);
-  });
-
-  testWidgets('Sign In routes Customer cleanly with no broken GitHub button or admin code lockout', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(800, 1200);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-
-    final controller = createTestController();
-    await tester.pumpWidget(TrueScanApp(controller: controller));
-
-    await tester.tap(find.byKey(const Key('welcome_sign_in')));
-    await tester.pumpAndSettle();
-
-    expect(find.byKey(const Key('sign_in_github_btn')), findsNothing);
-    expect(find.byKey(const Key('sign_in_admin_code')), findsNothing);
-    expect(find.byKey(const Key('sign_in_forgot_password')), findsOneWidget);
-
-    await tester.enterText(
-      find.byKey(const Key('sign_in_email')),
-      'amina@example.com',
-    );
-    await tester.enterText(
-      find.byKey(const Key('sign_in_password')),
-      'safe-pass-123',
-    );
-    await tester.tap(find.byKey(const Key('sign_in_submit')));
-    await tester.pumpAndSettle();
-
-    // Customer login routes directly to Customer QR+Text Verification Shell.
-    expect(find.byKey(const Key('customer_verification_shell')), findsOneWidget);
   });
 }

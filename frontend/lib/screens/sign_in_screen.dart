@@ -86,36 +86,8 @@ class _SignInScreenState extends State<SignInScreen> {
         return AuthPageLayout(
           role: _role,
           title: 'Welcome back',
-          subtitle:
-              'Sign in with your Supabase account. Your Customer, Retailer, '
-              'or Admin workspace loads automatically.',
-          roleSelector: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-            decoration: BoxDecoration(
-              color: AppColors.surfaceSoftBlue,
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: const Row(
-              children: [
-                Icon(
-                  Icons.verified_user_outlined,
-                  size: 18,
-                  color: AppColors.primaryDark,
-                ),
-                SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    'Supabase Auth · Role synced from Postgres',
-                    style: TextStyle(
-                      color: AppColors.primaryDark,
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
+          subtitle: 'Sign in with your email and password to continue.',
+          roleSelector: const SizedBox.shrink(),
           form: Form(
             key: _formKey,
             child: Column(

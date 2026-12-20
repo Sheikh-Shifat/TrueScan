@@ -149,8 +149,8 @@ class _CustomerVerificationShell extends StatelessWidget {
   Widget build(BuildContext context) {
     final profile = controller.profileState.valueOrNull;
     final subtitle = profile != null
-        ? 'Signed in as ${profile.fullName}'
-        : 'QR Code Scan & Text Code Verification';
+        ? profile.fullName
+        : 'Product Verification';
 
     return Scaffold(
       key: const Key('customer_verification_shell'),
@@ -210,7 +210,7 @@ class _CustomerVerificationShell extends StatelessWidget {
               key: const Key('customer_exit_btn'),
               onPressed: onExit,
               icon: const Icon(Icons.logout_rounded, size: 17),
-              label: Text(controller.hasActiveSession ? 'Sign Out' : 'Exit'),
+              label: const Text('Sign Out'),
             ),
           ),
         ],

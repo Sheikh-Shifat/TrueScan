@@ -1,13 +1,14 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../controllers/app_controller.dart';
 import '../core/theme/app_colors.dart';
 import '../models/user_profile.dart';
-import 'main_shell_screen.dart';
 import 'sign_in_screen.dart';
 import 'sign_up_screen.dart';
 
-/// Production Welcome & Role Entry screen backed by live Supabase Postgres.
+/// Welcome & account entry screen. All users must sign in or create an account
+/// before scanning or accessing shop tools.
 class WelcomeScreen extends StatefulWidget {
   const WelcomeScreen({super.key, required this.controller});
 
@@ -22,16 +23,6 @@ class WelcomeScreen extends StatefulWidget {
 }
 
 class _WelcomeScreenState extends State<WelcomeScreen> {
-  void _enterCustomerVerification() {
-    widget.controller.selectRole(UserRole.customer);
-    widget.controller.prepareShellEntry(initialTab: 1);
-    Navigator.of(context).pushReplacement(
-      MaterialPageRoute<void>(
-        builder: (_) => MainShellScreen(controller: widget.controller),
-      ),
-    );
-  }
-
   void _openSignUp(UserRole role) {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
@@ -62,9 +53,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
     if (!launched && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text(
-            'Open GitHub Releases to download TrueScan-release.apk',
-          ),
+          content: Text('Could not open the APK download link.'),
         ),
       );
     }
@@ -84,7 +73,6 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                 listenable: widget.controller,
                 builder: (context, _) {
                   final selectedRole = widget.controller.selectedRole;
-                  final isCustomer = selectedRole == UserRole.customer;
 
                   return Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -94,7 +82,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                       const _HeroAccentCard(),
                       const SizedBox(height: 24),
                       const Text(
-                        'Select workspace role',
+                        'Choose your account type',
                         style: TextStyle(
                           color: AppColors.textPrimary,
                           fontSize: 15,
@@ -107,27 +95,6 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                         onSelect: widget.controller.selectRole,
                       ),
                       const SizedBox(height: 20),
-                      if (isCustomer) ...[
-                        FilledButton.icon(
-                          key: const Key('welcome_customer_verify'),
-                          onPressed: _enterCustomerVerification,
-                          style: FilledButton.styleFrom(
-                            backgroundColor: AppColors.teal,
-                            minimumSize: const Size.fromHeight(54),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(16),
-                            ),
-                          ),
-                          icon: const Icon(
-                            Icons.qr_code_scanner_rounded,
-                            size: 20,
-                          ),
-                          label: const Text(
-                            'Start QR & Text Code Verification',
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                      ],
                       if (selectedRole != UserRole.admin) ...[
                         FilledButton.icon(
                           key: const Key('welcome_get_started'),
@@ -162,49 +129,28 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                         icon: const Icon(Icons.login_rounded, size: 20),
                         label: Text('Sign In as ${selectedRole.shortLabel}'),
                       ),
-                      const SizedBox(height: 14),
-                      OutlinedButton.icon(
-                        key: const Key('welcome_download_apk'),
-                        onPressed: _downloadAndroidApk,
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: AppColors.teal,
-                          side: BorderSide(
-                            color: AppColors.teal.withValues(alpha: 0.45),
-                          ),
-                          backgroundColor: AppColors.mintSoft.withValues(
-                            alpha: 0.45,
-                          ),
-                          minimumSize: const Size.fromHeight(48),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(16),
-                          ),
-                        ),
-                        icon: const Icon(Icons.android_rounded, size: 20),
-                        label: const Text('Download Android APK'),
-                      ),
-                      const SizedBox(height: 16),
-                      const Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(
-                            Icons.cloud_done_outlined,
-                            size: 15,
-                            color: AppColors.teal,
-                          ),
-                          SizedBox(width: 6),
-                          Flexible(
-                            child: Text(
-                              'Connected to live Supabase Realtime Postgres',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                color: AppColors.textSecondary,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                              ),
+                      if (kIsWeb) ...[
+                        const SizedBox(height: 14),
+                        OutlinedButton.icon(
+                          key: const Key('welcome_download_apk'),
+                          onPressed: _downloadAndroidApk,
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: AppColors.teal,
+                            side: BorderSide(
+                              color: AppColors.teal.withValues(alpha: 0.45),
+                            ),
+                            backgroundColor: AppColors.mintSoft.withValues(
+                              alpha: 0.45,
+                            ),
+                            minimumSize: const Size.fromHeight(48),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(16),
                             ),
                           ),
-                        ],
-                      ),
+                          icon: const Icon(Icons.android_rounded, size: 20),
+                          label: const Text('Download Android App (APK)'),
+                        ),
+                      ],
                     ],
                   );
                 },
@@ -259,7 +205,7 @@ class _WelcomeBrandHeader extends StatelessWidget {
                 ),
               ),
               Text(
-                'FMCG Authenticity & Smart Shop OS',
+                'Product Verification & Inventory',
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   color: AppColors.textSecondary,
@@ -268,22 +214,6 @@ class _WelcomeBrandHeader extends StatelessWidget {
                 ),
               ),
             ],
-          ),
-        ),
-        const SizedBox(width: 8),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-          decoration: BoxDecoration(
-            color: AppColors.mintSoft,
-            borderRadius: BorderRadius.circular(20),
-          ),
-          child: const Text(
-            'Live v1.0',
-            style: TextStyle(
-              color: AppColors.mintText,
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-            ),
           ),
         ),
       ],
@@ -312,34 +242,8 @@ class _HeroAccentCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.16),
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: Colors.white.withValues(alpha: 0.22)),
-            ),
-            child: const Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.auto_awesome, color: Colors.white, size: 14),
-                SizedBox(width: 6),
-                Flexible(
-                  child: Text(
-                    'Asol or Fake? Check in 2 seconds',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 20),
           const Text(
-            'Verify FMCG Authenticity & Manage Smart Shop Inventory',
+            'Verify Products & Manage Shop Stock',
             style: TextStyle(
               color: Colors.white,
               fontSize: 24,
@@ -350,27 +254,24 @@ class _HeroAccentCard extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           Text(
-            'Customers verify products instantly via QR Code Scan & Text Code; '
-            'Retailers track real-time stock and counterfeit reports.',
+            'Scan QR codes or enter product codes to check authenticity before '
+            'you buy or stock.',
             style: TextStyle(
               color: Colors.white.withValues(alpha: 0.88),
               fontSize: 14,
               height: 1.45,
             ),
           ),
-          const SizedBox(height: 20),
+          const SizedBox(height: 18),
           const Wrap(
             spacing: 10,
             runSpacing: 8,
             children: [
-              _HeroChip(icon: Icons.qr_code_2_rounded, text: 'Live QR Scan'),
+              _HeroChip(icon: Icons.qr_code_2_rounded, text: 'QR Scan'),
+              _HeroChip(icon: Icons.tag_rounded, text: 'Code Check'),
               _HeroChip(
-                icon: Icons.tag_rounded,
-                text: 'Text Code Check',
-              ),
-              _HeroChip(
-                icon: Icons.storage_rounded,
-                text: 'Supabase Realtime',
+                icon: Icons.inventory_2_outlined,
+                text: 'Stock Tracking',
               ),
             ],
           ),
@@ -482,7 +383,7 @@ class _RoleSelectorGrid extends StatelessWidget {
                         const SizedBox(height: 2),
                         Text(
                           role == UserRole.customer
-                              ? 'QR Code Scan & Text Code verification only'
+                              ? 'Scan QR codes & verify text codes'
                               : role.subtitle,
                           style: const TextStyle(
                             color: AppColors.textSecondary,

@@ -151,49 +151,20 @@ class _AuthenticateScreenState extends State<AuthenticateScreen> {
     return ListView(
       padding: EdgeInsets.fromLTRB(20, 16, 20, widget.customerOnly ? 32 : 114),
       children: [
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            Expanded(
-              child: Text(
-                widget.customerOnly ? 'Verify Product' : 'Authenticate',
-                style: const TextStyle(
-                  color: AppColors.textPrimary,
-                  fontSize: 30,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -0.7,
-                ),
-              ),
-            ),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              decoration: BoxDecoration(
-                color: AppColors.mintSoft,
-                borderRadius: BorderRadius.circular(20),
-              ),
-              child: const Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  CircleAvatar(radius: 3.5, backgroundColor: AppColors.teal),
-                  SizedBox(width: 6),
-                  Text(
-                    'Supabase Live',
-                    style: TextStyle(
-                      color: AppColors.mintText,
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
+        Text(
+          widget.customerOnly ? 'Verify Product' : 'Authenticate',
+          style: const TextStyle(
+            color: AppColors.textPrimary,
+            fontSize: 30,
+            fontWeight: FontWeight.w800,
+            letterSpacing: -0.7,
+          ),
         ),
         const SizedBox(height: 6),
         Text(
           widget.customerOnly
-              ? 'Scan a QR code with your camera or enter a text code to verify real vs fake in real time.'
-              : 'Asol or fake? Verify against the live Supabase Postgres product registry.',
+              ? 'Scan a QR code or enter a product code to verify authenticity.'
+              : 'Scan a barcode, QR code, or enter a code to verify the product.',
           style: const TextStyle(color: AppColors.textSecondary, fontSize: 14.5),
         ),
         const SizedBox(height: 20),
@@ -405,19 +376,17 @@ class _VerificationResultCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final (badgeLabel, badgeBg, badgeFg) = switch (record.verdict) {
       ScanVerdict.genuine => (
-        'REAL · Verified Authentic',
+        'Verified Authentic',
         AppColors.mintSoft,
         AppColors.mintText,
       ),
       ScanVerdict.suspicious => (
-        record.reported
-            ? 'FAKE · Reported Counterfeit'
-            : 'FAKE · Counterfeit Alert',
+        record.reported ? 'Reported Counterfeit' : 'Counterfeit Alert',
         AppColors.redSoft,
         AppColors.red,
       ),
       ScanVerdict.notRegistered => (
-        'NOT FOUND · Unregistered Code',
+        'Not Registered',
         AppColors.surfaceSoftBlue,
         AppColors.primaryDark,
       ),
@@ -495,7 +464,7 @@ class _VerificationResultCard extends StatelessWidget {
                 borderRadius: BorderRadius.circular(14),
               ),
               child: Text(
-                'Verification Note: $aiNote',
+                aiNote!,
                 style: TextStyle(
                   color: badgeFg,
                   fontSize: 12.5,
