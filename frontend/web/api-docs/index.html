@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TrueScan API Documentation</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.32.0/swagger-ui.css">
+</head>
+<body>
+  <div id="swagger-ui"></div>
+  <noscript>Enable JavaScript to view the TrueScan Swagger documentation.</noscript>
+  <script src="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.32.0/swagger-ui-bundle.js"></script>
+  <script>
+    const rowId = '00000000-0000-4000-8000-000000000001';
+    const ownerId = '00000000-0000-4000-8000-000000000002';
+    const email = 'customer@example.invalid';
+    const credentials = { email, password: 'example-password' };
+    const user = { id: ownerId, email };
+    const session = { access_token: 'example-access-token', refresh_token: 'example-refresh-token', token_type: 'bearer', user };
+    const product = {
+      product_code: 'TS-DEMO-EXAMPLE', product_name: 'Demo product', brand: 'Example brand',
+      batch_code: 'DEMO-01', mfg_date: '10 Jan 2026', expiry_date: '10 Jan 2027',
+      distributor_name: 'Example distributor', is_authentic: true, status: 'real',
+      verification_note: 'Demo registry match only.',
+      product_details: { MRP: 'BDT 100', 'Demo data': 'Example only' }
+    };
+    const profile = {
+      id: ownerId, email, full_name: 'Example Customer', phone: '',
+      role: 'customer', shop_name: 'Personal Shopper Account', location: 'Dhaka'
+    };
+    const stock = {
+      owner_id: ownerId, name: 'Demo product', brand: 'Example brand', category: 'Grocery',
+      barcode: '0000000000000', batch_code: 'DEMO-01', quantity: 20, reorder_level: 10,
+      mfg_date_label: 'Today', expiry_date_label: '2027-01-10', days_until_expiry: 20,
+      stock_status: 'healthy'
+    };
+    const history = {
+      owner_id: ownerId, product_name: 'Demo product', delta_label: '+20 units',
+      reason: 'Added to digital stock'
+    };
+    const scan = {
+      user_id: ownerId, product_name: 'Demo product', brand: 'Example brand',
+      code: 'TS-DEMO-EXAMPLE', batch_code: 'DEMO-01', mfg_date: '10 Jan 2026',
+      expiry_date: '10 Jan 2027', verdict: 'genuine', mode: 'qrCode',
+      reported: false, anomaly_note: 'Demo registry match only.', distributor_name: 'Example distributor'
+    };
+
+    const json = (example) => ({
+      schema: Array.isArray(example)
+        ? { type: 'array', items: { type: 'object' } }
+        : { type: 'object' },
+      example
+    });
+    const param = (name, example, description, required = false, location = 'query') => ({
+      in: location, name, description, required, schema: { type: 'string' }, example
+    });
+    const ok = (description, example) => ({
+      description,
+      ...(example === undefined ? {} : { content: { 'application/json': json(example) } })
+    });
+    const operation = (tag, summary, { auth = false, description, params = [], body, status = 200,
+      example, responses = {} } = {}) => ({
+      tags: [tag], summary, description,
+      security: [auth ? { PublishableKey: [], Session: [] } : { PublishableKey: [] }],
+      parameters: params,
+      ...(body === undefined ? {} : { requestBody: { required: true, content: { 'application/json': json(body) } } }),
+      responses: {
+        [status]: ok('Example success response', example),
+        400: ok('Invalid request', { message: 'Invalid request' }),
+        ...(auth ? { 401: ok('Invalid or missing session', { message: 'Authentication required' }),
+          403: ok('Permission denied', { code: '42501', message: 'Permission denied' }) } : {}),
+        ...responses
+      }
+    });
+    const order = param('order', 'created_at.desc', 'Newest records first');
+    const select = (example) => param('select', example, 'Comma-separated response fields');
+    const range = (example) => param('Range', example, 'Inclusive item range', false, 'header');
+    const prefer = (example) => param('Prefer', example, 'Response and conflict-handling options', false, 'header');
+    const redirect = param('redirect_to', 'https://demo.example.invalid/confirm', 'Optional email return URL');
+    const historyDescription = 'The app attempts this signed-in call. Current production grants block the operation with 403. Success data below is illustrative.';
+    const verification = operation('Verification', 'Look up a product code', {
+      description: 'Used by guest and signed-in QR and manual verification. An empty array means Not Registered. The app derives its verdict from the registry fields. A match alone cannot verify the physical pack.',
+      params: [
+        param('product_code', 'ilike.TS-DEMO-EXAMPLE', 'Case-insensitive exact code lookup. Literal wildcard input uses eq.', true),
+        select('product_code,product_name,brand,batch_code,mfg_date,expiry_date,distributor_name,is_authentic,status,verification_note,product_details')
+      ]
+    });
+    verification.responses[200] = {
+      description: 'Registry result',
+      content: { 'application/json': {
+        schema: { type: 'array', items: { type: 'object' } },
+        examples: {
+          match: { summary: 'Demo registry match', value: [product] },
+          unknown: { summary: 'Not Registered', value: [] },
+          flagged: { summary: 'Counterfeit Alert', value: [{ ...product,
+            product_code: 'TS-TEST-FLAGGED', is_authentic: false, status: 'fake',
+            verification_note: 'Example flagged code', product_details: {}
+          }] }
+        }
+      } }
+    };
+
+    SwaggerUIBundle({
+      dom_id: '#swagger-ui',
+      supportedSubmitMethods: [],
+      validatorUrl: null,
+      deepLinking: true,
+      docExpansion: 'list',
+      spec: {
+        openapi: '3.0.3',
+        info: { title: 'TrueScan API Documentation', version: '1.0.0',
+          description: 'Read-only demo with dummy values. The example server cannot contact production. The FAQ chatbot runs locally. Supabase Realtime product updates use a WebSocket subscription outside these HTTP routes.' },
+        servers: [{ url: 'https://truescan.example.invalid', description: 'Dummy server for documentation' }],
+        tags: ['Verification', 'Authentication', 'Profiles', 'Inventory', 'Scan history'].map(name => ({ name })),
+        paths: {
+          '/rest/v1/products': { get: verification },
+          '/auth/v1/token': { post: operation('Authentication', 'Sign in or refresh an SDK session', {
+            params: [param('grant_type', 'password', 'password for sign-in or refresh_token for SDK session refresh', true)],
+            body: credentials, example: session,
+            responses: { 400: ok('Invalid credentials or grant', { message: 'Invalid login credentials' }) }
+          }) },
+          '/auth/v1/signup': { post: operation('Authentication', 'Register a customer or retailer', {
+            params: [redirect],
+            body: { ...credentials, data: { full_name: 'Example Customer', phone_number: '', role: 'customer', shop_name: null, shop_area: null } },
+            example: user,
+            description: 'With email confirmation enabled, the app receives a user without an active session.'
+          }) },
+          '/auth/v1/resend': { post: operation('Authentication', 'Resend the signup confirmation', {
+            params: [redirect], body: { type: 'signup', email }, example: {}
+          }) },
+          '/auth/v1/recover': { post: operation('Authentication', 'Request a password reset email', {
+            params: [redirect], body: { email }, example: {}
+          }) },
+          '/auth/v1/authorize': { get: operation('Authentication', 'Start the existing GitHub OAuth flow', {
+            params: [param('provider', 'github', 'OAuth provider', true), redirect],
+            status: 302, description: 'Redirects to the provider. The Flutter SDK handles the OAuth callback.'
+          }) },
+          '/auth/v1/logout': { post: operation('Authentication', 'Sign out', { auth: true, status: 204 }) },
+          '/rest/v1/profiles': {
+            get: operation('Profiles', 'Read the signed-in user profile', { auth: true,
+              params: [param('id', 'eq.' + ownerId, 'Signed-in user ID filter'), select('id,email,full_name,phone,role,shop_name,location,scans_count,reports_count')],
+              example: [{ ...profile, scans_count: 0, reports_count: 0 }]
+            }),
+            post: operation('Profiles', 'Upsert a missing profile', { auth: true,
+              params: [param('on_conflict', 'id', 'Conflict key'), prefer('resolution=merge-duplicates,return=representation')],
+              body: profile, status: 201, example: [{ ...profile, scans_count: 0, reports_count: 0 }]
+            })
+          },
+          '/rest/v1/inventory_items': {
+            get: operation('Inventory', 'Read the current owner’s inventory', { auth: true,
+              params: [select('id,name,quantity,expiry_date_label'), order, range('0-49')], example: [{ id: rowId, ...stock }] }),
+            post: operation('Inventory', 'Add an inventory item', { auth: true,
+              params: [prefer('return=representation')], body: stock, status: 201, example: { id: rowId, ...stock } })
+          },
+          '/rest/v1/stock_history': {
+            get: operation('Inventory', 'Read stock change history', { auth: true,
+              params: [select('id,product_name,delta_label,reason,created_at'), order, range('0-29')],
+              example: [{ id: rowId, ...history, created_at: '2026-12-21T10:00:00Z' }] }),
+            post: operation('Inventory', 'Record the stock addition', { auth: true, body: history, status: 201 })
+          },
+          '/rest/v1/scan_records': {
+            get: operation('Scan history', 'Read recent scans and summary data', { auth: true, description: historyDescription,
+              params: [select('id,code,verdict,reported'), order, range('0-29')], example: [{ id: rowId, ...scan }] }),
+            post: operation('Scan history', 'Save a signed-in scan', { auth: true,
+              description: historyDescription + ' Guest verification does not make this call.',
+              params: [prefer('return=representation')], body: scan, status: 201, example: { id: rowId, ...scan } }),
+            patch: operation('Scan history', 'Mark a scan as reported', { auth: true, description: historyDescription,
+              params: [param('id', 'eq.' + rowId, 'Scan record ID filter', true), prefer('return=representation')],
+              body: { reported: true, anomaly_note: 'Example report' }, example: { id: rowId, ...scan, reported: true } })
+          }
+        },
+        components: { securitySchemes: {
+          PublishableKey: { type: 'apiKey', in: 'header', name: 'apikey', description: 'Supabase project publishable API key' },
+          Session: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT', description: 'Signed-in user access token' }
+        } }
+      }
+    });
+  </script>
+</body>
+</html>
