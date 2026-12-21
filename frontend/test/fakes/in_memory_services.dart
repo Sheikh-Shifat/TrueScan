@@ -13,18 +13,21 @@ import 'package:truescan/services/verification/product_anomaly_analyzer.dart';
 
 /// Test-only in-memory repositories simulating the 5-product Supabase Postgres
 /// registry (`TS-REAL-1001..1003` and `TS-FAKE-2001..2002`) without network I/O.
-AppController createTestController({bool requireEmailConfirmation = false}) {
+AppController createTestController({
+  bool requireEmailConfirmation = false,
+  VerificationRepository? verificationRepository,
+}) {
   final profileRepo = InMemoryProfileRepository();
   final authService = InMemoryAuthService(
     profileRepo,
     requireEmailConfirmation: requireEmailConfirmation,
   );
-  final verificationRepo = InMemoryVerificationRepository();
   final inventoryRepo = InMemoryInventoryRepository();
 
   return AppController(
     authService: authService,
-    verificationRepository: verificationRepo,
+    verificationRepository:
+        verificationRepository ?? InMemoryVerificationRepository(),
     inventoryRepository: inventoryRepo,
     profileRepository: profileRepo,
     aiInsightService: const ProductAnomalyAnalyzer(),
@@ -253,6 +256,7 @@ class InMemoryVerificationRepository implements VerificationRepository {
   Future<Result<ScanRecord>> verifyCode({
     required String code,
     required ScanMode mode,
+    bool saveHistory = true,
   }) async {
     final key = code.trim().toUpperCase();
     final row = _seedProducts[key];
@@ -305,7 +309,7 @@ class InMemoryVerificationRepository implements VerificationRepository {
       );
     }
 
-    _history.insert(0, record);
+    if (saveHistory) _history.insert(0, record);
     return ApiSuccess<ScanRecord>(record);
   }
 
@@ -345,6 +349,7 @@ class InMemoryInventoryRepository implements InventoryRepository {
     required int quantity,
     required String expiryDateLabel,
   }) async {
+    final days = ProductItem.calculateDaysUntilExpiry(expiryDateLabel);
     final item = ProductItem(
       id: 'inv-${_items.length + 1}',
       name: name,
@@ -356,8 +361,8 @@ class InMemoryInventoryRepository implements InventoryRepository {
       reorderLevel: 10,
       mfgDateLabel: 'Today',
       expiryDateLabel: expiryDateLabel,
-      daysUntilExpiry: 180,
-      stockStatus: StockStatus.healthy,
+      daysUntilExpiry: days,
+      stockStatus: ProductItem.calculateStockStatus(days, quantity, 10),
     );
     _items.insert(0, item);
     return ApiSuccess<ProductItem>(item);

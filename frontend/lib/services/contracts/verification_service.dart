@@ -10,6 +10,7 @@ abstract class VerificationRepository {
   Future<Result<ScanRecord>> verifyCode({
     required String code,
     required ScanMode mode,
+    bool saveHistory = true,
   });
 
   Future<Result<ScanRecord>> reportSuspiciousScan({

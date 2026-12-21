@@ -54,23 +54,33 @@ class SupabaseInventoryRepository implements InventoryRepository {
       return const ApiSuccess<List<ProductItem>>(<ProductItem>[]);
     }
 
-    return _apiClient.getCachedOrFetch<List<ProductItem>>(
+    final result = await _apiClient.getCachedOrFetch<PostgrestList>(
       cacheKey: '${_prefix}items:${user.id}',
       forceRefresh: forceRefresh,
-      fetcher: () async {
-        final rows = await _client
-            .from('inventory_items')
-            .select(
-              'id, name, brand, category, barcode, batch_code, quantity, '
-              'reorder_level, mfg_date_label, expiry_date_label, '
-              'days_until_expiry, stock_status, is_suspicious, attention_note',
-            )
-            .order('created_at', ascending: false)
-            .range(0, 49);
-
-        return rows.map(_mapProductRow).toList();
-      },
+      fetcher: () => _client
+          .from('inventory_items')
+          .select(
+            'id, name, brand, category, barcode, batch_code, quantity, '
+            'reorder_level, mfg_date_label, expiry_date_label, '
+            'is_suspicious, attention_note',
+          )
+          .order('created_at', ascending: false)
+          .range(0, 49),
     );
+    final today = DateTime.now();
+    List<ProductItem> mapRows(PostgrestList rows) =>
+        rows.map((row) => _mapProductRow(row, today: today)).toList();
+
+    return switch (result) {
+      ApiSuccess(data: final rows, :final fromCache) => ApiSuccess(
+        mapRows(rows),
+        fromCache: fromCache,
+      ),
+      ApiFailure(:final error, :final staleData) => ApiFailure(
+        error,
+        staleData: staleData == null ? null : mapRows(staleData),
+      ),
+    };
   }
 
   @override
@@ -92,12 +102,22 @@ class SupabaseInventoryRepository implements InventoryRepository {
       );
     }
 
+    final expiry = expiryDateLabel.trim();
+    final days = ProductItem.calculateDaysUntilExpiry(expiry);
+    if (expiry.isNotEmpty && days == null) {
+      return const ApiFailure<ProductItem>(
+        ApiException(message: 'Enter a valid expiry date (YYYY-MM-DD).'),
+      );
+    }
+
     return _apiClient.mutate<ProductItem>(
       invalidatePrefixes: const [_prefix],
       action: () async {
-        final status = quantity <= 10
-            ? StockStatus.lowStock.name
-            : StockStatus.healthy.name;
+        final status = ProductItem.calculateStockStatus(
+          days,
+          quantity,
+          10,
+        ).name;
         final inserted = await _client
             .from('inventory_items')
             .insert({
@@ -110,8 +130,9 @@ class SupabaseInventoryRepository implements InventoryRepository {
               'quantity': quantity,
               'reorder_level': 10,
               'mfg_date_label': 'Today',
-              'expiry_date_label': expiryDateLabel,
-              'days_until_expiry': 180,
+              'expiry_date_label': expiry,
+              // The legacy integer is non-nullable. Reads use the date label.
+              'days_until_expiry': days ?? 0,
               'stock_status': status,
             })
             .select()
@@ -297,12 +318,11 @@ class SupabaseInventoryRepository implements InventoryRepository {
     return ApiSuccess<String>(buffer.toString());
   }
 
-  ProductItem _mapProductRow(Map<String, dynamic> row) {
-    final statusName = (row['stock_status'] as String?) ?? 'healthy';
-    final status = StockStatus.values.firstWhere(
-      (s) => s.name == statusName,
-      orElse: () => StockStatus.healthy,
-    );
+  ProductItem _mapProductRow(Map<String, dynamic> row, {DateTime? today}) {
+    final expiry = (row['expiry_date_label'] as String?) ?? '';
+    final days = ProductItem.calculateDaysUntilExpiry(expiry, today: today);
+    final quantity = (row['quantity'] as int?) ?? 0;
+    final reorderLevel = (row['reorder_level'] as int?) ?? 10;
     return ProductItem(
       id: (row['id'] as String?) ?? '',
       name: (row['name'] as String?) ?? '',
@@ -310,12 +330,16 @@ class SupabaseInventoryRepository implements InventoryRepository {
       category: (row['category'] as String?) ?? 'Grocery',
       barcode: (row['barcode'] as String?) ?? '',
       batchCode: (row['batch_code'] as String?) ?? '',
-      quantity: (row['quantity'] as int?) ?? 0,
-      reorderLevel: (row['reorder_level'] as int?) ?? 10,
+      quantity: quantity,
+      reorderLevel: reorderLevel,
       mfgDateLabel: (row['mfg_date_label'] as String?) ?? '',
       expiryDateLabel: (row['expiry_date_label'] as String?) ?? '',
-      daysUntilExpiry: (row['days_until_expiry'] as int?) ?? 180,
-      stockStatus: status,
+      daysUntilExpiry: days,
+      stockStatus: ProductItem.calculateStockStatus(
+        days,
+        quantity,
+        reorderLevel,
+      ),
       isSuspicious: (row['is_suspicious'] as bool?) ?? false,
       attentionNote: row['attention_note'] as String?,
     );

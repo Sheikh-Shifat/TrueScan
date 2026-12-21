@@ -31,6 +31,7 @@ class ScanRecord {
     this.reported = false,
     this.anomalyNote,
     this.distributorName,
+    this.productDetails = const <String, String>{},
   });
 
   final String id;
@@ -46,6 +47,7 @@ class ScanRecord {
   final bool reported;
   final String? anomalyNote;
   final String? distributorName;
+  final Map<String, String> productDetails;
 
   String get subtitleSummary {
     return switch (verdict) {
@@ -73,6 +75,7 @@ class ScanRecord {
       reported: reported ?? this.reported,
       anomalyNote: anomalyNote,
       distributorName: distributorName,
+      productDetails: productDetails,
     );
   }
 }

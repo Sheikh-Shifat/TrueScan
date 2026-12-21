@@ -6,7 +6,7 @@ import 'package:truescan/screens/authenticate_screen.dart';
 import 'fakes/in_memory_services.dart';
 
 void main() {
-  testWidgets('WelcomeScreen requires login, hides APK download on non-web, and has clean copy', (
+  testWidgets('WelcomeScreen offers guest verification, hides APK download on non-web, and has clean copy', (
     tester,
   ) async {
     final controller = createTestController();
@@ -14,8 +14,7 @@ void main() {
 
     expect(find.text('Verify Products & Manage Shop Stock'), findsOneWidget);
 
-    // No unauthenticated scan bypass and no Download APK button inside mobile app (!kIsWeb).
-    expect(find.byKey(const Key('welcome_customer_verify')), findsNothing);
+    expect(find.byKey(const Key('welcome_customer_verify')), findsOneWidget);
     expect(find.byKey(const Key('welcome_download_apk')), findsNothing);
 
     // No demo or AI/technical jargon on the welcome screen.

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import '../controllers/app_controller.dart';
 import '../core/theme/app_colors.dart';
 import '../models/scan_record.dart';
+import '../services/network/api_client.dart';
 import '../widgets/scan_viewfinder.dart';
 import '../widgets/skeleton_box.dart';
 import '../widgets/status_badge.dart';
@@ -15,11 +16,13 @@ class AuthenticateScreen extends StatefulWidget {
     super.key,
     required this.controller,
     this.customerOnly = false,
+    this.guest = false,
     this.liveCameraBuilder,
   });
 
   final AppController controller;
   final bool customerOnly;
+  final bool guest;
   final LiveCameraBuilder? liveCameraBuilder;
 
   @override
@@ -29,10 +32,23 @@ class AuthenticateScreen extends StatefulWidget {
 class _AuthenticateScreenState extends State<AuthenticateScreen> {
   final TextEditingController _manualCodeController = TextEditingController();
   bool _isCameraActive = false;
+  ScanMode _guestMode = ScanMode.qrCode;
+  ScanRecord? _guestResult;
+  String? _guestError;
+  bool _guestScanning = false;
+
+  bool get _customerOnly => widget.customerOnly || widget.guest;
+  ScanMode get _mode => widget.guest ? _guestMode : widget.controller.scanMode;
+  bool get _isScanning =>
+      widget.guest ? _guestScanning : widget.controller.isScanning;
 
   @override
   void initState() {
     super.initState();
+    if (widget.guest) {
+      _isCameraActive = true;
+      return;
+    }
     widget.controller.addListener(_handleControllerUpdate);
     if (widget.customerOnly && widget.controller.scanMode == ScanMode.barcode) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -46,7 +62,7 @@ class _AuthenticateScreenState extends State<AuthenticateScreen> {
   @override
   void didUpdateWidget(covariant AuthenticateScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.controller != widget.controller) {
+    if (!widget.guest && oldWidget.controller != widget.controller) {
       oldWidget.controller.removeListener(_handleControllerUpdate);
       widget.controller.addListener(_handleControllerUpdate);
     }
@@ -54,9 +70,42 @@ class _AuthenticateScreenState extends State<AuthenticateScreen> {
 
   @override
   void dispose() {
-    widget.controller.removeListener(_handleControllerUpdate);
+    if (!widget.guest) widget.controller.removeListener(_handleControllerUpdate);
     _manualCodeController.dispose();
     super.dispose();
+  }
+
+  void _setScanMode(ScanMode mode) {
+    if (widget.guest) {
+      setState(() {
+        _guestMode = mode;
+        _guestError = null;
+      });
+    } else {
+      widget.controller.setScanMode(mode);
+    }
+  }
+
+  Future<void> _verify(String code, ScanMode mode) async {
+    if (!widget.guest) {
+      await widget.controller.verifyProductCode(code, mode: mode);
+      return;
+    }
+    if (_guestScanning) return;
+    setState(() {
+      _guestScanning = true;
+      _guestResult = null;
+      _guestError = null;
+    });
+    final result = await widget.controller.verifyGuestCode(code, mode);
+    if (!mounted) return;
+    setState(() {
+      _guestScanning = false;
+      _guestResult = result.dataOrNull;
+      if (result case ApiFailure<ScanRecord>(:final error)) {
+        _guestError = error.message;
+      }
+    });
   }
 
   void _handleControllerUpdate() {
@@ -83,11 +132,11 @@ class _AuthenticateScreenState extends State<AuthenticateScreen> {
     if (_isCameraActive) {
       setState(() => _isCameraActive = false);
     }
-    await widget.controller.verifyProductCode(code, mode: ScanMode.manual);
+    await _verify(code, ScanMode.manual);
   }
 
   void _openCameraForMode(ScanMode mode) {
-    widget.controller.setScanMode(mode);
+    _setScanMode(mode);
     if (!_isCameraActive) {
       setState(() => _isCameraActive = true);
     }
@@ -100,12 +149,12 @@ class _AuthenticateScreenState extends State<AuthenticateScreen> {
   }
 
   void _switchToManual() {
-    widget.controller.setScanMode(ScanMode.manual);
+    _setScanMode(ScanMode.manual);
     _closeCamera();
   }
 
   Future<void> _handleOpenScanner() async {
-    final mode = widget.controller.scanMode;
+    final mode = _mode;
     if (mode == ScanMode.manual) {
       await _verifyTextCode();
       return;
@@ -117,12 +166,11 @@ class _AuthenticateScreenState extends State<AuthenticateScreen> {
     String code,
     ScanMode detectedMode,
   ) async {
-    if (mounted) {
-      setState(() => _isCameraActive = false);
-    }
-    final mode = widget.customerOnly ? ScanMode.qrCode : detectedMode;
-    widget.controller.setScanMode(mode);
-    await widget.controller.verifyProductCode(code, mode: mode);
+    if (!mounted || (widget.guest && (!_isCameraActive || _guestScanning))) return;
+    setState(() => _isCameraActive = false);
+    final mode = _customerOnly ? ScanMode.qrCode : detectedMode;
+    _setScanMode(mode);
+    await _verify(code, mode);
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -135,24 +183,24 @@ class _AuthenticateScreenState extends State<AuthenticateScreen> {
   @override
   Widget build(BuildContext context) {
     final controller = widget.controller;
-    if (!widget.customerOnly &&
+    if (!_customerOnly &&
         controller.recentScansState.isLoading &&
         controller.recentScansState.valueOrNull == null) {
       return const SingleChildScrollView(child: ScanSkeletonView());
     }
 
-    final result = controller.lastScanResult;
-    final scanError = controller.scanError;
+    final result = widget.guest ? _guestResult : controller.lastScanResult;
+    final scanError = widget.guest ? _guestError : controller.scanError;
     final activeMode =
-        widget.customerOnly && controller.scanMode == ScanMode.barcode
+        _customerOnly && _mode == ScanMode.barcode
         ? ScanMode.qrCode
-        : controller.scanMode;
+        : _mode;
 
     return ListView(
-      padding: EdgeInsets.fromLTRB(20, 16, 20, widget.customerOnly ? 32 : 114),
+      padding: EdgeInsets.fromLTRB(20, 16, 20, _customerOnly ? 32 : 114),
       children: [
         Text(
-          widget.customerOnly ? 'Verify Product' : 'Authenticate',
+          _customerOnly ? 'Verify Product' : 'Authenticate',
           style: const TextStyle(
             color: AppColors.textPrimary,
             fontSize: 30,
@@ -162,14 +210,14 @@ class _AuthenticateScreenState extends State<AuthenticateScreen> {
         ),
         const SizedBox(height: 6),
         Text(
-          widget.customerOnly
+          _customerOnly
               ? 'Scan a QR code or enter a product code to verify authenticity.'
               : 'Scan a barcode, QR code, or enter a code to verify the product.',
           style: const TextStyle(color: AppColors.textSecondary, fontSize: 14.5),
         ),
         const SizedBox(height: 20),
         ScanViewfinder(
-          isScanning: controller.isScanning,
+          isScanning: _isScanning,
           isCameraActive: _isCameraActive,
           scanMode: activeMode,
           onOpenScanner: _handleOpenScanner,
@@ -181,7 +229,7 @@ class _AuthenticateScreenState extends State<AuthenticateScreen> {
         const SizedBox(height: 18),
         Row(
           children: [
-            if (!widget.customerOnly) ...[
+            if (!_customerOnly) ...[
               Expanded(
                 child: _ModeTile(
                   key: const Key('scan_mode_barcode'),
@@ -197,7 +245,7 @@ class _AuthenticateScreenState extends State<AuthenticateScreen> {
               child: _ModeTile(
                 key: const Key('scan_mode_qr'),
                 icon: Icons.qr_code_2_rounded,
-                label: widget.customerOnly ? 'QR Code Scan' : 'QR Code',
+                label: _customerOnly ? 'QR Code Scan' : 'QR Code',
                 selected: activeMode == ScanMode.qrCode,
                 onTap: () => _openCameraForMode(ScanMode.qrCode),
               ),
@@ -233,7 +281,7 @@ class _AuthenticateScreenState extends State<AuthenticateScreen> {
               const SizedBox(width: 10),
               FilledButton(
                 key: const Key('manual_verify_btn'),
-                onPressed: controller.isScanning ? null : _verifyTextCode,
+                onPressed: _isScanning ? null : _verifyTextCode,
                 child: const Text('Verify'),
               ),
             ],
@@ -276,15 +324,15 @@ class _AuthenticateScreenState extends State<AuthenticateScreen> {
           const SizedBox(height: 18),
           _VerificationResultCard(
             record: result,
-            aiNote: controller.lastAiNote,
+            aiNote: widget.guest ? result.anomalyNote : controller.lastAiNote,
             onScanAnother: () => _openCameraForMode(
-              widget.customerOnly
+              _customerOnly
                   ? ScanMode.qrCode
                   : (activeMode == ScanMode.manual
                         ? ScanMode.qrCode
                         : activeMode),
             ),
-            onReport: result.reported || !controller.hasActiveSession
+            onReport: widget.guest || result.reported || !controller.hasActiveSession
                 ? null
                 : () async {
                     final ok = await controller.reportScan(result.id);
@@ -376,7 +424,9 @@ class _VerificationResultCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final (badgeLabel, badgeBg, badgeFg) = switch (record.verdict) {
       ScanVerdict.genuine => (
-        'Verified Authentic',
+        record.productDetails.containsKey('Demo data')
+            ? 'Demo Registry Match'
+            : 'Verified Authentic',
         AppColors.mintSoft,
         AppColors.mintText,
       ),
@@ -452,6 +502,8 @@ class _VerificationResultCard extends StatelessWidget {
             label: 'Mfg / Exp',
             value: '${record.mfgDate} → ${record.expiryDate}',
           ),
+          for (final detail in record.productDetails.entries)
+            _ResultRow(label: detail.key, value: detail.value),
           if (record.distributorName != null)
             _ResultRow(label: 'Distributor', value: record.distributorName!),
           if (aiNote != null) ...[

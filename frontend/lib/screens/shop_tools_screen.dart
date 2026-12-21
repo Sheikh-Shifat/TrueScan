@@ -210,8 +210,11 @@ class ShopToolsScreen extends StatelessWidget {
                         style: const TextStyle(fontWeight: FontWeight.w700),
                       ),
                       subtitle: Text(
-                        '${item.brand} · Batch ${item.batchCode} · Exp ${item.expiryDateLabel}',
+                        '${item.brand} · Batch ${item.batchCode}'
+                        '${item.expiryDateLabel.trim().isEmpty ? '' : ' · Exp ${item.expiryDateLabel}'}'
+                        '\n${item.expiryCountdown}',
                       ),
+                      isThreeLine: true,
                       trailing: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         crossAxisAlignment: CrossAxisAlignment.end,
@@ -350,9 +353,12 @@ class ShopToolsScreen extends StatelessWidget {
   }
 
   void _showAddProductSheet(BuildContext context) {
-    final nameCtrl = TextEditingController();
-    final brandCtrl = TextEditingController();
-    final qtyCtrl = TextEditingController(text: '20');
+    final formKey = GlobalKey<FormState>();
+    var name = '';
+    var brand = '';
+    var quantity = '20';
+    var expiry = '';
+    var saving = false;
 
     showModalBottomSheet<void>(
       context: context,
@@ -368,56 +374,92 @@ class ShopToolsScreen extends StatelessWidget {
           22,
           24 + MediaQuery.viewInsetsOf(sheetCtx).bottom,
         ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const Text(
-              'Add product to digital stock',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+        child: SingleChildScrollView(
+          child: Form(
+            key: formKey,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  'Add product to digital stock',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 14),
+                TextFormField(
+                  onChanged: (value) => name = value.trim(),
+                  decoration: const InputDecoration(
+                    labelText: 'Product name',
+                    hintText: 'e.g. Pran Mango Juice 250ml',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextFormField(
+                  onChanged: (value) => brand = value.trim(),
+                  decoration: const InputDecoration(
+                    labelText: 'Brand',
+                    hintText: 'e.g. Pran Foods Ltd.',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextFormField(
+                  initialValue: quantity,
+                  onChanged: (value) => quantity = value.trim(),
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'Quantity (units)',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextFormField(
+                  onChanged: (value) => expiry = value.trim(),
+                  validator: (value) {
+                    final date = value?.trim() ?? '';
+                    if (date.isEmpty || ProductItem.parseExpiryDate(date) != null) {
+                      return null;
+                    }
+                    return 'Enter a valid expiry date.';
+                  },
+                  keyboardType: TextInputType.datetime,
+                  decoration: const InputDecoration(
+                    labelText: 'Expiry date (YYYY-MM-DD)',
+                    hintText: 'Optional',
+                  ),
+                ),
+                const SizedBox(height: 16),
+                FilledButton(
+                  onPressed: () async {
+                    if (saving ||
+                        name.isEmpty ||
+                        !formKey.currentState!.validate()) {
+                      return;
+                    }
+                    saving = true;
+                    final saved = await controller.addInventoryProduct(
+                      name: name,
+                      brand: brand.isEmpty ? 'Local FMCG' : brand,
+                      category: 'Grocery',
+                      barcode: '890${DateTime.now().millisecond}111',
+                      quantity: int.tryParse(quantity) ?? 20,
+                      expiryDateLabel: expiry,
+                    );
+                    saving = false;
+                    if (!sheetCtx.mounted) return;
+                    if (saved) {
+                      Navigator.pop(sheetCtx);
+                    } else {
+                      ScaffoldMessenger.of(sheetCtx).showSnackBar(
+                        const SnackBar(
+                          content: Text('Could not save product.'),
+                        ),
+                      );
+                    }
+                  },
+                  child: const Text('Save Product'),
+                ),
+              ],
             ),
-            const SizedBox(height: 14),
-            TextField(
-              controller: nameCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Product name',
-                hintText: 'e.g. Pran Mango Juice 250ml',
-              ),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: brandCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Brand',
-                hintText: 'e.g. Pran Foods Ltd.',
-              ),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: qtyCtrl,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(labelText: 'Quantity (units)'),
-            ),
-            const SizedBox(height: 16),
-            FilledButton(
-              onPressed: () async {
-                final name = nameCtrl.text.trim();
-                final brand = brandCtrl.text.trim();
-                final qty = int.tryParse(qtyCtrl.text.trim()) ?? 20;
-                if (name.isEmpty) return;
-                await controller.addInventoryProduct(
-                  name: name,
-                  brand: brand.isEmpty ? 'Local FMCG' : brand,
-                  category: 'Grocery',
-                  barcode: '890${DateTime.now().millisecond}111',
-                  quantity: qty,
-                  expiryDateLabel: '12 Dec 2027',
-                );
-                if (sheetCtx.mounted) Navigator.pop(sheetCtx);
-              },
-              child: const Text('Save Product'),
-            ),
-          ],
+          ),
         ),
       ),
     );

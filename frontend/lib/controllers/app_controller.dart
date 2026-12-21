@@ -548,6 +548,14 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<Result<ScanRecord>> verifyGuestCode(String code, ScanMode mode) {
+    return _verificationRepository.verifyCode(
+      code: code,
+      mode: mode,
+      saveHistory: false,
+    );
+  }
+
   /// Runs real-time product verification against Supabase Postgres `public.products`.
   Future<ScanRecord?> verifyProductCode(String code, {ScanMode? mode}) async {
     final activeMode = mode ?? _scanMode;

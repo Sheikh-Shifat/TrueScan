@@ -3,12 +3,13 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../controllers/app_controller.dart';
 import '../core/theme/app_colors.dart';
+import '../features/help_chat/help_chat.dart';
 import '../models/user_profile.dart';
+import 'authenticate_screen.dart';
 import 'sign_in_screen.dart';
 import 'sign_up_screen.dart';
 
-/// Welcome & account entry screen. All users must sign in or create an account
-/// before scanning or accessing shop tools.
+/// Entry point for account flows and guest verification.
 class WelcomeScreen extends StatefulWidget {
   const WelcomeScreen({super.key, required this.controller});
 
@@ -59,16 +60,38 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
     }
   }
 
+  void _openGuestScan() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => Scaffold(
+          appBar: AppBar(title: const Text('Guest verification')),
+          body: SafeArea(
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 620),
+                child: AuthenticateScreen(
+                  controller: widget.controller,
+                  guest: true,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppColors.background,
+      floatingActionButton: const HelpChatLauncher(),
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 620),
             child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(22, 20, 22, 28),
+              padding: const EdgeInsets.fromLTRB(22, 20, 22, 86),
               child: ListenableBuilder(
                 listenable: widget.controller,
                 builder: (context, _) {
@@ -128,6 +151,20 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                         ),
                         icon: const Icon(Icons.login_rounded, size: 20),
                         label: Text('Sign In as ${selectedRole.shortLabel}'),
+                      ),
+                      const SizedBox(height: 12),
+                      OutlinedButton.icon(
+                        key: const Key('welcome_customer_verify'),
+                        onPressed: _openGuestScan,
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppColors.teal,
+                          minimumSize: const Size.fromHeight(52),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                        ),
+                        icon: const Icon(Icons.qr_code_scanner_rounded, size: 20),
+                        label: const Text('Scan without signing in'),
                       ),
                       if (kIsWeb) ...[
                         const SizedBox(height: 14),

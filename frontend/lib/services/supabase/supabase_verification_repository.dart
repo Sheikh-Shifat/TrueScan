@@ -66,6 +66,7 @@ class SupabaseVerificationRepository implements VerificationRepository {
             (row['verification_note'] as String?) ??
             'Authentic product verified in live Supabase Postgres database.',
         distributorName: row['distributor_name'] as String?,
+        productDetails: _readProductDetails(row['product_details']),
       );
     } else if (row != null &&
         (row['is_authentic'] == false ||
@@ -85,6 +86,7 @@ class SupabaseVerificationRepository implements VerificationRepository {
             (row['verification_note'] as String?) ??
             'Counterfeit product detected in Supabase Postgres registry.',
         distributorName: row['distributor_name'] as String?,
+        productDetails: _readProductDetails(row['product_details']),
       );
     } else {
       return ScanRecord(
@@ -136,6 +138,7 @@ class SupabaseVerificationRepository implements VerificationRepository {
   Future<Result<ScanRecord>> verifyCode({
     required String code,
     required ScanMode mode,
+    bool saveHistory = true,
   }) async {
     final normalized = code.trim();
     if (normalized.isEmpty) {
@@ -145,15 +148,18 @@ class SupabaseVerificationRepository implements VerificationRepository {
     }
 
     try {
-      final productRow = await _client
+      final products = _client
           .from('products')
           .select(
             'product_code, product_name, brand, batch_code, mfg_date, '
             'expiry_date, distributor_name, is_authentic, status, '
-            'verification_note',
-          )
-          .ilike('product_code', normalized)
-          .maybeSingle();
+            'verification_note, product_details',
+          );
+      // QR payloads are literal codes. Keep wildcard characters out of ILIKE.
+      final matches = normalized.contains(RegExp(r'[%_*\\]'))
+          ? products.eq('product_code', normalized)
+          : products.ilike('product_code', normalized);
+      final productRow = await matches.maybeSingle();
 
       final evaluated = evaluateProductRow(
         productRow,
@@ -162,7 +168,7 @@ class SupabaseVerificationRepository implements VerificationRepository {
       );
 
       final user = _client.auth.currentUser;
-      if (user == null) {
+      if (!saveHistory || user == null) {
         return ApiSuccess<ScanRecord>(evaluated);
       }
 
@@ -189,7 +195,7 @@ class SupabaseVerificationRepository implements VerificationRepository {
               .select()
               .single();
 
-          return _mapScanRow(row);
+          return _mapScanRow(row, productDetails: evaluated.productDetails);
         },
       );
 
@@ -245,7 +251,19 @@ class SupabaseVerificationRepository implements VerificationRepository {
     );
   }
 
-  ScanRecord _mapScanRow(Map<String, dynamic> row) {
+  Map<String, String> _readProductDetails(Object? value) {
+    if (value is! Map) return const <String, String>{};
+    return Map<String, String>.unmodifiable({
+      for (final entry in value.entries)
+        if (entry.key is String && entry.value is String)
+          (entry.key as String): entry.value as String,
+    });
+  }
+
+  ScanRecord _mapScanRow(
+    Map<String, dynamic> row, {
+    Map<String, String> productDetails = const {},
+  }) {
     final verdictStr = (row['verdict'] as String?) ?? 'notRegistered';
     final verdict = ScanVerdict.values.firstWhere(
       (v) => v.name == verdictStr,
@@ -271,6 +289,7 @@ class SupabaseVerificationRepository implements VerificationRepository {
       reported: (row['reported'] as bool?) ?? false,
       anomalyNote: row['anomaly_note'] as String?,
       distributorName: row['distributor_name'] as String?,
+      productDetails: productDetails,
     );
   }
 }
